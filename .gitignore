@@ -8,3 +8,5 @@ Activity_C_Impact.txt
 # Secrets
 .env
 .env.*
+!.env.example
+node_modules/
