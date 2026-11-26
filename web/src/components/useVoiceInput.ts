@@ -6,6 +6,11 @@ import { MAX_RECORDING_SECONDS } from "@/lib/grievance";
 export type SpeechProvider = "sarvam" | "browser";
 export type VoiceState = "idle" | "recording" | "processing";
 
+/** Stop listening after this much quiet once the user has started speaking. */
+const SILENCE_MS = 1800;
+/** Microphone level (0–1 RMS) above which we count the user as speaking. */
+const SPEECH_LEVEL = 0.02;
+
 // Minimal typings for the browser Web Speech API (not in TypeScript's DOM lib).
 interface RecognitionResultEvent {
   resultIndex: number;
@@ -30,9 +35,10 @@ function getRecognitionCtor(): RecognitionCtor | null {
 }
 
 /**
- * One tap starts listening, a second tap stops. Recording stops on its own after
- * MAX_RECORDING_SECONDS. With "sarvam", audio is recorded and sent to /api/transcribe;
- * with "browser", the browser's built-in recognition is used and shows live text.
+ * Tap to start listening. Listening stops on a second tap, after a short pause
+ * once the user has spoken, or after MAX_RECORDING_SECONDS.
+ * With "sarvam", audio is recorded and sent to /api/transcribe; with "browser",
+ * the browser's built-in recognition is used and shows live text.
  */
 export function useVoiceInput(options: {
   provider: SpeechProvider;
@@ -50,21 +56,37 @@ export function useVoiceInput(options: {
     callbacks.current = options;
   });
 
+  const stateRef = useRef<VoiceState>("idle");
+  const setVoiceState = (s: VoiceState) => {
+    stateRef.current = s;
+    setState(s);
+  };
+
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recognitionRef = useRef<BrowserRecognition | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const silenceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
   const finalTextRef = useRef("");
 
-  const clearTimer = () => {
+  const clearTimers = () => {
     if (timerRef.current) clearInterval(timerRef.current);
+    if (silenceRef.current) clearTimeout(silenceRef.current);
     timerRef.current = null;
+    silenceRef.current = null;
   };
 
   const stop = useCallback(() => {
-    clearTimer();
+    clearTimers();
     if (recorderRef.current?.state === "recording") recorderRef.current.stop();
     recognitionRef.current?.stop();
   }, []);
+
+  /** (Re)start the countdown that ends listening after a pause. */
+  const armSilenceStop = useCallback(() => {
+    if (silenceRef.current) clearTimeout(silenceRef.current);
+    silenceRef.current = setTimeout(stop, SILENCE_MS);
+  }, [stop]);
 
   const startTimer = useCallback(() => {
     setSecondsLeft(MAX_RECORDING_SECONDS);
@@ -75,6 +97,40 @@ export function useVoiceInput(options: {
       if (left <= 0) stop();
     }, 250);
   }, [stop]);
+
+  /** Watches the microphone level and stops after a pause that follows speech. */
+  const watchLevel = useCallback(
+    (stream: MediaStream) => {
+      try {
+        const ctx = new AudioContext();
+        audioCtxRef.current = ctx;
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        ctx.createMediaStreamSource(stream).connect(analyser);
+        const data = new Float32Array(analyser.fftSize);
+        let heardSpeech = false;
+        const tick = () => {
+          if (stateRef.current !== "recording") return;
+          analyser.getFloatTimeDomainData(data);
+          let sum = 0;
+          for (const v of data) sum += v * v;
+          const rms = Math.sqrt(sum / data.length);
+          if (rms > SPEECH_LEVEL) {
+            heardSpeech = true;
+            if (silenceRef.current) clearTimeout(silenceRef.current);
+            silenceRef.current = null;
+          } else if (heardSpeech && !silenceRef.current) {
+            armSilenceStop();
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      } catch {
+        // Level detection is a convenience; tapping to stop still works.
+      }
+    },
+    [armSilenceStop],
+  );
 
   const startSarvam = useCallback(async () => {
     let stream: MediaStream;
@@ -89,10 +145,15 @@ export function useVoiceInput(options: {
     );
     const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
     const chunks: Blob[] = [];
-    recorder.ondataavailable = (e) => e.data.size > 0 && chunks.push(e.data);
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) chunks.push(e.data);
+    };
     recorder.onstop = async () => {
+      clearTimers();
       stream.getTracks().forEach((t) => t.stop());
-      setState("processing");
+      void audioCtxRef.current?.close();
+      audioCtxRef.current = null;
+      setVoiceState("processing");
       const type = recorder.mimeType || "audio/webm";
       const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
       const form = new FormData();
@@ -102,18 +163,19 @@ export function useVoiceInput(options: {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Could not transcribe the audio.");
         if (!data.transcript) throw new Error("We couldn't hear anything. Please try again, a little closer to the mic.");
+        setVoiceState("idle");
         callbacks.current.onTranscript(data.transcript);
       } catch (e) {
+        setVoiceState("idle");
         callbacks.current.onError(e instanceof Error ? e.message : "Could not transcribe the audio.");
-      } finally {
-        setState("idle");
       }
     };
     recorderRef.current = recorder;
     recorder.start();
-    setState("recording");
+    setVoiceState("recording");
     startTimer();
-  }, [startTimer]);
+    watchLevel(stream);
+  }, [startTimer, watchLevel]);
 
   const startBrowser = useCallback(() => {
     const Ctor = getRecognitionCtor();
@@ -135,6 +197,7 @@ export function useVoiceInput(options: {
         else interim += r[0].transcript;
       }
       setLiveText((finalTextRef.current + interim).trim());
+      armSilenceStop(); // stop after a pause in speech
     };
     rec.onerror = (e) => {
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
@@ -144,26 +207,31 @@ export function useVoiceInput(options: {
       }
     };
     rec.onend = () => {
-      clearTimer();
+      clearTimers();
       const text = finalTextRef.current.trim();
-      setState("idle");
+      setVoiceState("idle");
       if (text) callbacks.current.onTranscript(text);
     };
     recognitionRef.current = rec;
     rec.start();
-    setState("recording");
+    setVoiceState("recording");
     startTimer();
-  }, [lang, startTimer]);
+  }, [lang, startTimer, armSilenceStop]);
 
-  const toggle = useCallback(() => {
-    if (state === "recording") return stop();
-    if (state === "processing") return;
+  const start = useCallback(() => {
+    if (stateRef.current !== "idle") return;
+    if (typeof window !== "undefined") window.speechSynthesis?.cancel();
     setLiveText("");
     if (provider === "sarvam") void startSarvam();
     else startBrowser();
-  }, [state, provider, stop, startSarvam, startBrowser]);
+  }, [provider, startSarvam, startBrowser]);
+
+  const toggle = useCallback(() => {
+    if (stateRef.current === "recording") stop();
+    else start();
+  }, [start, stop]);
 
   useEffect(() => () => stop(), [stop]);
 
-  return { state, liveText, secondsLeft, toggle };
+  return { state, liveText, secondsLeft, toggle, start, stop };
 }

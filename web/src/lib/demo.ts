@@ -1,5 +1,12 @@
 import "server-only";
-import { FIELD_QUESTIONS, ISSUE_LABELS, mergeFields, missingRequired, type GrievanceFields } from "@/lib/grievance";
+import {
+  FIELD_QUESTIONS,
+  ISSUE_LABELS,
+  mergeFields,
+  missingRequired,
+  type FieldKey,
+  type GrievanceFields,
+} from "@/lib/grievance";
 import type { Extraction } from "@/lib/claude";
 
 /**
@@ -7,7 +14,12 @@ import type { Extraction } from "@/lib/claude";
  * utterance (and similar phrasing) with simple patterns so the full journey can be
  * shown without any paid API. It is not meant to understand arbitrary speech.
  */
-export function demoExtract(transcript: string, current: GrievanceFields, today: string): Extraction {
+export function demoExtract(
+  transcript: string,
+  current: GrievanceFields,
+  today: string,
+  askedField: FieldKey | null = null,
+): Extraction {
   const t = transcript.toLowerCase();
   const name = transcript.match(/(?:mera naam|my name is|मेरा नाम)\s+([A-Za-zऀ-ॿ]+(?:\s+[A-Za-zऀ-ॿ]+)?)/i)?.[1];
   const fileNo = transcript.match(/\b([A-Z]{2}\d{9,13})\b/i)?.[1];
@@ -48,6 +60,18 @@ export function demoExtract(transcript: string, current: GrievanceFields, today:
           : null,
   };
 
+  // A short reply to a question ("Lucknow", "Sunita Devi") is taken as the answer to that question.
+  if (askedField && fields[askedField] === null) {
+    const answer = cleanAnswer(transcript);
+    if (answer) {
+      if (askedField === "applicantName" || askedField === "passportOffice") fields[askedField] = titleCase(answer);
+      else if (askedField === "applicationNumber") fields.applicationNumber = answer.replace(/\s+/g, "").toUpperCase();
+      else if (askedField === "description" || askedField === "requestedOutcome") fields[askedField] = answer;
+      else if (askedField === "daysPending" && /\d+/.test(answer)) fields.daysPending = Number(answer.match(/\d+/)![0]);
+      else if (askedField === "issueType") fields.issueType = "other";
+    }
+  }
+
   // Ask about the first required field still missing after merging with what was already filled.
   const nextMissing = missingRequired(mergeFields(current, fields))[0];
   const question = nextMissing ? FIELD_QUESTIONS[nextMissing] : null;
@@ -56,6 +80,15 @@ export function demoExtract(transcript: string, current: GrievanceFields, today:
     nextQuestionEnglish: question?.en ?? null,
     nextQuestionHindi: question?.hi ?? null,
   };
+}
+
+/** Strips common lead-ins and fillers from a short spoken answer. */
+function cleanAnswer(text: string): string {
+  return text
+    .replace(/^(mera naam|my name is|naam|file number|number|office|मेरा नाम)\s+/i, "")
+    .replace(/\s+(hai|he|h|है)\.?$/i, "")
+    .replace(/[.।]+$/, "")
+    .trim();
 }
 
 function titleCase(s: string): string {

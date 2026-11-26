@@ -31,6 +31,17 @@ export const GrievanceFieldsSchema = z.object({
 export type GrievanceFields = z.infer<typeof GrievanceFieldsSchema>;
 export type FieldKey = keyof GrievanceFields;
 
+export const FIELD_KEYS = [
+  "applicantName",
+  "applicationNumber",
+  "passportOffice",
+  "dateApplied",
+  "issueType",
+  "daysPending",
+  "description",
+  "requestedOutcome",
+] as const satisfies readonly FieldKey[];
+
 export const EMPTY_FIELDS: GrievanceFields = {
   applicantName: null,
   applicationNumber: null,
@@ -81,6 +92,21 @@ export function mergeFields(current: GrievanceFields, update: Partial<GrievanceF
     }
   }
   return merged;
+}
+
+export type VoiceCommand = "repeat" | "done";
+
+/**
+ * Recognises short spoken commands, e.g. "repeat" / "dobara bolo" or "done" / "ho gaya" /
+ * "letter likho". Long sentences are treated as answers, not commands.
+ */
+export function detectCommand(text: string): VoiceCommand | null {
+  const t = text.toLowerCase().replace(/[.,!?।]/g, " ").trim();
+  if (!t || t.split(/\s+/).length > 6) return null;
+  if (/\b(repeat|again|dobara|phir se|fir se)\b|दोबारा|फिर से|फिर से बोलो/.test(t)) return "repeat";
+  if (/\b(done|finish|ho gaya|ho gya|bas|letter likho|letter banao|write (the )?letter)\b|हो गया|बस|लेटर लिखो|पत्र लिखो/.test(t))
+    return "done";
+  return null;
 }
 
 export const SAMPLE_UTTERANCE =

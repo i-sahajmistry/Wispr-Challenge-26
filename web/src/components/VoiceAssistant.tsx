@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   EMPTY_FIELDS,
   FIELD_META,
@@ -8,74 +8,73 @@ import {
   ISSUE_TYPES,
   MAX_TRANSCRIPT_CHARS,
   SAMPLE_UTTERANCE,
+  detectCommand,
   missingRequired,
   type FieldKey,
   type GrievanceFields,
 } from "@/lib/grievance";
 import { useVoiceInput, type SpeechProvider } from "@/components/useVoiceInput";
+import { canSpeak, speak, stopSpeaking, warmUpVoices } from "@/components/speak";
 
 type Health = { speechToText: SpeechProvider; formFilling: "claude" | "demo" };
+type Question = { en: string | null; hi: string | null };
 
 const LANGS = [
   { code: "hi-IN", label: "हिंदी / Hinglish" },
   { code: "en-IN", label: "English" },
 ];
 
+const FORM_READY: Question = {
+  hi: "आपका फ़ॉर्म तैयार है। लेटर बनाने के लिए 'लेटर लिखो' बोलिए, या बटन दबाइए।",
+  en: "Your form is ready. Say 'write the letter', or tap the button.",
+};
+const LETTER_READY: Question = {
+  hi: "आपका शिकायत पत्र तैयार है। कोष्ठक वाली जगहें भरकर भेज दीजिए।",
+  en: "Your complaint letter is ready. Fill in anything in brackets and send it.",
+};
+
 export default function VoiceAssistant() {
   const [health, setHealth] = useState<Health | null>(null);
   const [lang, setLang] = useState("hi-IN");
   const [transcript, setTranscript] = useState("");
   const [fields, setFields] = useState<GrievanceFields>(EMPTY_FIELDS);
-  const [question, setQuestion] = useState<{ en: string | null; hi: string | null } | null>(null);
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [askedField, setAskedField] = useState<FieldKey | null>(null);
   const [letter, setLetter] = useState("");
   const [busy, setBusy] = useState<null | "filling" | "letter">(null);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
+  const [readAloud, setReadAloud] = useState(true);
+  const [handsFree, setHandsFree] = useState(true);
+  const [speaking, setSpeaking] = useState(false);
+
+  // Lets callbacks defined before the voice hook start listening again.
+  const startListeningRef = useRef<() => void>(() => {});
 
   useEffect(() => {
+    warmUpVoices();
     fetch("/api/health")
       .then((r) => r.json())
       .then((d: Health) => setHealth(d))
       .catch(() => setHealth({ speechToText: "browser", formFilling: "demo" }));
   }, []);
 
-  const fillForm = useCallback(
-    async (text: string) => {
-      const said = text.trim();
-      if (!said) return;
-      setError("");
-      setBusy("filling");
-      try {
-        const res = await fetch("/api/extract", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ transcript: said.slice(0, MAX_TRANSCRIPT_CHARS), fields }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Could not fill the form.");
-        setFields(data.fields);
-        setQuestion({ en: data.nextQuestionEnglish, hi: data.nextQuestionHindi });
-        setLetter("");
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Could not fill the form.");
-      } finally {
-        setBusy(null);
-      }
+  /** Says a prompt in the chosen language; optionally listens for the reply afterwards. */
+  const say = useCallback(
+    (q: Question, listenAfter: boolean) => {
+      const text = lang === "hi-IN" ? (q.hi ?? q.en) : (q.en ?? q.hi);
+      const listen = () => {
+        setSpeaking(false);
+        if (listenAfter && handsFree) startListeningRef.current();
+      };
+      if (!readAloud || !text || !canSpeak()) return listen();
+      setSpeaking(true);
+      speak(text, lang, listen);
     },
-    [fields],
+    [lang, readAloud, handsFree],
   );
 
-  const voice = useVoiceInput({
-    provider: health?.speechToText ?? "browser",
-    lang,
-    onTranscript: (text) => {
-      setTranscript(text);
-      void fillForm(text);
-    },
-    onError: setError,
-  });
-
-  const generateLetter = async () => {
+  const generateLetter = useCallback(async () => {
     setError("");
     setBusy("letter");
     try {
@@ -87,12 +86,71 @@ export default function VoiceAssistant() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not write the letter.");
       setLetter(data.letter);
+      setQuestion(null);
+      setAskedField(null);
+      say(LETTER_READY, false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not write the letter.");
     } finally {
       setBusy(null);
     }
-  };
+  }, [fields, say]);
+
+  const fillForm = useCallback(
+    async (text: string) => {
+      const said = text.trim();
+      if (!said) return;
+      setError("");
+      setBusy("filling");
+      try {
+        const res = await fetch("/api/extract", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ transcript: said.slice(0, MAX_TRANSCRIPT_CHARS), fields, askedField }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not fill the form.");
+        setFields(data.fields);
+        setLetter("");
+        setAskedField(data.nextField);
+        if (data.nextField) {
+          const q = { en: data.nextQuestionEnglish, hi: data.nextQuestionHindi };
+          setQuestion(q);
+          say(q, true);
+        } else {
+          setQuestion(FORM_READY);
+          say(FORM_READY, true);
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Could not fill the form.");
+      } finally {
+        setBusy(null);
+      }
+    },
+    [fields, askedField, say],
+  );
+
+  /** Every utterance is either a short command ("repeat", "ho gaya") or an answer for the form. */
+  const handleUtterance = useCallback(
+    (text: string) => {
+      setTranscript(text);
+      const command = detectCommand(text);
+      if (command === "repeat" && question) return say(question, true);
+      if (command === "done" && Object.values(fields).some((v) => v !== null)) return void generateLetter();
+      void fillForm(text);
+    },
+    [question, fields, say, generateLetter, fillForm],
+  );
+
+  const voice = useVoiceInput({
+    provider: health?.speechToText ?? "browser",
+    lang,
+    onTranscript: handleUtterance,
+    onError: setError,
+  });
+  useEffect(() => {
+    startListeningRef.current = voice.start;
+  }, [voice.start]);
 
   const copyLetter = async () => {
     try {
@@ -110,9 +168,13 @@ export default function VoiceAssistant() {
   };
 
   const reset = () => {
+    stopSpeaking();
+    voice.stop();
+    setSpeaking(false);
     setFields(EMPTY_FIELDS);
     setTranscript("");
     setQuestion(null);
+    setAskedField(null);
     setLetter("");
     setError("");
   };
@@ -136,33 +198,31 @@ export default function VoiceAssistant() {
         {health && (
           <p className="mt-1 text-xs text-neutral-500">
             Speech: {health.speechToText === "sarvam" ? "Sarvam AI" : "browser"} · Form:{" "}
-            {health.formFilling === "claude" ? "Claude" : "demo mode"}
+            {health.formFilling === "claude" ? "AI" : "demo mode"}
           </p>
         )}
       </header>
 
       <section className="flex flex-col items-center gap-3 rounded-2xl bg-blue-50 p-5 dark:bg-blue-950/40">
-        {health?.speechToText === "browser" && (
-          <div className="flex gap-2" role="radiogroup" aria-label="Speaking language">
-            {LANGS.map((l) => (
-              <button
-                key={l.code}
-                type="button"
-                role="radio"
-                aria-checked={lang === l.code}
-                disabled={recording}
-                onClick={() => setLang(l.code)}
-                className={`rounded-full px-4 py-2 text-sm font-medium ${
-                  lang === l.code
-                    ? "bg-blue-700 text-white"
-                    : "bg-white text-blue-800 ring-1 ring-blue-200 dark:bg-neutral-900 dark:text-blue-200 dark:ring-blue-800"
-                }`}
-              >
-                {l.label}
-              </button>
-            ))}
-          </div>
-        )}
+        <div className="flex gap-2" role="radiogroup" aria-label="Language">
+          {LANGS.map((l) => (
+            <button
+              key={l.code}
+              type="button"
+              role="radio"
+              aria-checked={lang === l.code}
+              disabled={recording}
+              onClick={() => setLang(l.code)}
+              className={`rounded-full px-4 py-2 text-sm font-medium ${
+                lang === l.code
+                  ? "bg-blue-700 text-white"
+                  : "bg-white text-blue-800 ring-1 ring-blue-200 dark:bg-neutral-900 dark:text-blue-200 dark:ring-blue-800"
+              }`}
+            >
+              {l.label}
+            </button>
+          ))}
+        </div>
 
         <button
           type="button"
@@ -184,30 +244,69 @@ export default function VoiceAssistant() {
             </svg>
           )}
         </button>
-        <p className="min-h-6 text-base font-medium" aria-live="polite">
+        <p className="min-h-6 text-center text-base font-medium" aria-live="polite">
           {recording
-            ? `Listening… tap to stop (${voice.secondsLeft}s)`
-            : voice.state === "processing"
-              ? "Understanding your voice…"
-              : busy === "filling"
-                ? "Filling your form…"
-                : anyFilled
-                  ? "Tap to add or correct something"
-                  : "Tap and speak"}
+            ? `Listening… pause or tap to finish (${voice.secondsLeft}s)`
+            : speaking
+              ? "Speaking…"
+              : voice.state === "processing"
+                ? "Understanding your voice…"
+                : busy === "filling"
+                  ? "Filling your form…"
+                  : busy === "letter"
+                    ? "Writing your letter…"
+                    : anyFilled
+                      ? "Tap to answer, add or correct something"
+                      : "Tap and speak"}
         </p>
         {recording && voice.liveText && (
           <p className="w-full rounded-lg bg-white p-3 text-left text-base dark:bg-neutral-900">{voice.liveText}</p>
         )}
+        <div className="flex flex-wrap justify-center gap-x-5 gap-y-2 text-sm">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={readAloud} onChange={(e) => setReadAloud(e.target.checked)} className="h-5 w-5" />
+            Read questions aloud
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={handsFree} onChange={(e) => setHandsFree(e.target.checked)} className="h-5 w-5" />
+            Listen after questions
+          </label>
+        </div>
+        <p className="text-center text-xs text-neutral-500">
+          Say “<span lang="hi">दोबारा</span> / repeat” to hear a question again, or “<span lang="hi">हो गया</span> / letter
+          likho” when you&apos;re done.
+        </p>
         <p className="text-center text-xs text-neutral-500">
           🔒 We don&apos;t store your voice. Never share Aadhaar numbers, OTPs or passwords.
         </p>
       </section>
 
-      {question?.en && !recording && (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-700 dark:bg-amber-950/40" aria-live="polite">
-          <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">One more thing</p>
-          {question.hi && <p className="text-lg">{question.hi}</p>}
-          <p className="text-base text-neutral-700 dark:text-neutral-300">{question.en}</p>
+      {question && !recording && (
+        <div className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-700 dark:bg-amber-950/40" aria-live="polite">
+          <div className="flex-1">
+            <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">
+              {askedField ? "One more thing" : "All set"}
+            </p>
+            {question.hi && (
+              <p className="text-lg" lang="hi">
+                {question.hi}
+              </p>
+            )}
+            {question.en && <p className="text-base text-neutral-700 dark:text-neutral-300">{question.en}</p>}
+          </div>
+          {canSpeak() && (
+            <button
+              type="button"
+              onClick={() => say(question, Boolean(askedField))}
+              aria-label="Hear this again"
+              className="rounded-full p-2 text-amber-900 ring-1 ring-amber-300 dark:text-amber-200 dark:ring-amber-700"
+            >
+              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path d="M11 5 6 9H3v6h3l5 4V5Z" strokeLinejoin="round" />
+                <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
         </div>
       )}
 
@@ -233,11 +332,11 @@ export default function VoiceAssistant() {
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => fillForm(transcript)}
+            onClick={() => handleUtterance(transcript)}
             disabled={!transcript.trim() || processing}
             className="rounded-lg bg-neutral-900 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40 dark:bg-white dark:text-neutral-900"
           >
-            Fill form from text
+            Send text
           </button>
           <button
             type="button"
@@ -272,13 +371,22 @@ export default function VoiceAssistant() {
           {FIELD_META.map((meta) => {
             const value = fields[meta.key];
             const isMissing = meta.required && missing.includes(meta.key);
-            const ring = value !== null && value !== "" ? "border-green-500" : isMissing && anyFilled ? "border-amber-400" : "border-neutral-300 dark:border-neutral-700";
+            const isAsked = askedField === meta.key;
+            const ring =
+              value !== null && value !== ""
+                ? "border-green-500"
+                : isAsked
+                  ? "border-amber-500 ring-2 ring-amber-300"
+                  : isMissing && anyFilled
+                    ? "border-amber-400"
+                    : "border-neutral-300 dark:border-neutral-700";
             const id = `field-${meta.key}`;
             return (
               <div key={meta.key} className="flex flex-col gap-1">
                 <label htmlFor={id} className="text-sm font-medium">
                   {meta.label}
                   {meta.required && <span className="text-neutral-400"> *</span>}
+                  {isAsked && <span className="ml-2 text-xs font-semibold text-amber-700 dark:text-amber-300">← asking now</span>}
                 </label>
                 {meta.key === "issueType" ? (
                   <select
@@ -320,7 +428,10 @@ export default function VoiceAssistant() {
         </div>
         <button
           type="button"
-          onClick={generateLetter}
+          onClick={() => {
+            stopSpeaking();
+            void generateLetter();
+          }}
           disabled={!anyFilled || busy !== null || recording}
           className="mt-5 w-full rounded-xl bg-green-700 px-4 py-3.5 text-base font-semibold text-white hover:bg-green-800 disabled:opacity-40"
         >

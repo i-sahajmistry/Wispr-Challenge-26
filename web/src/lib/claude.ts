@@ -3,7 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { config } from "@/lib/config";
-import { GrievanceFieldsSchema, type GrievanceFields } from "@/lib/grievance";
+import { GrievanceFieldsSchema, type FieldKey, type GrievanceFields } from "@/lib/grievance";
 
 let client: Anthropic | null = null;
 function getClient(): Anthropic {
@@ -47,7 +47,11 @@ export async function extractFields(
   transcript: string,
   current: GrievanceFields,
   today: string,
+  askedField: FieldKey | null = null,
 ): Promise<Extraction> {
+  const hint = askedField
+    ? `\n\nThe app just asked the citizen for "${askedField}", so a short reply is most likely the answer to that field.`
+    : "";
   const response = await getClient().beta.messages.parse({
     model: config.anthropicModel,
     max_tokens: 8000,
@@ -58,7 +62,7 @@ export async function extractFields(
     messages: [
       {
         role: "user",
-        content: `Today's date: ${today}\n\nFields already filled:\n${JSON.stringify(current, null, 2)}\n\nWhat the citizen just said:\n"""${transcript}"""`,
+        content: `Today's date: ${today}\n\nFields already filled:\n${JSON.stringify(current, null, 2)}\n\nWhat the citizen just said:\n"""${transcript}"""${hint}`,
       },
     ],
   });
