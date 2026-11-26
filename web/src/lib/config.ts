@@ -2,16 +2,22 @@
 // it reads secret environment variables.
 import "server-only";
 
-const hasAnthropicKey = Boolean(process.env.ANTHROPIC_API_KEY?.trim());
+const forceDemo = process.env.DEMO_MODE === "true";
+const anthropicKey = process.env.ANTHROPIC_API_KEY?.trim() || "";
+const sarvamKey = process.env.SARVAM_API_KEY?.trim() || "";
 
 /**
- * Demo mode returns canned responses instead of calling paid APIs.
- * It is on when DEMO_MODE=true, or automatically when no API key is set,
- * so the app always starts without any secret keys.
+ * Each paid service switches to a free fallback when its key is missing,
+ * so the app always starts without any secret keys:
+ * - speech-to-text: Sarvam on the server, otherwise the browser's own recognition
+ * - form filling and letters: Claude, otherwise canned demo replies and a letter template
+ * DEMO_MODE=true forces both fallbacks even when keys are set.
  */
-export const demoMode = process.env.DEMO_MODE === "true" || !hasAnthropicKey;
-
 export const config = {
-  demoMode,
+  useClaude: !forceDemo && Boolean(anthropicKey),
+  useSarvam: !forceDemo && Boolean(sarvamKey),
+  sarvamKey,
   anthropicModel: process.env.ANTHROPIC_MODEL?.trim() || "claude-opus-5-5",
 } as const;
+
+export const demoMode = !config.useClaude;

@@ -1,0 +1,348 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  EMPTY_FIELDS,
+  FIELD_META,
+  ISSUE_LABELS,
+  ISSUE_TYPES,
+  MAX_TRANSCRIPT_CHARS,
+  SAMPLE_UTTERANCE,
+  missingRequired,
+  type FieldKey,
+  type GrievanceFields,
+} from "@/lib/grievance";
+import { useVoiceInput, type SpeechProvider } from "@/components/useVoiceInput";
+
+type Health = { speechToText: SpeechProvider; formFilling: "claude" | "demo" };
+
+const LANGS = [
+  { code: "hi-IN", label: "हिंदी / Hinglish" },
+  { code: "en-IN", label: "English" },
+];
+
+export default function VoiceAssistant() {
+  const [health, setHealth] = useState<Health | null>(null);
+  const [lang, setLang] = useState("hi-IN");
+  const [transcript, setTranscript] = useState("");
+  const [fields, setFields] = useState<GrievanceFields>(EMPTY_FIELDS);
+  const [question, setQuestion] = useState<{ en: string | null; hi: string | null } | null>(null);
+  const [letter, setLetter] = useState("");
+  const [busy, setBusy] = useState<null | "filling" | "letter">(null);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/health")
+      .then((r) => r.json())
+      .then((d: Health) => setHealth(d))
+      .catch(() => setHealth({ speechToText: "browser", formFilling: "demo" }));
+  }, []);
+
+  const fillForm = useCallback(
+    async (text: string) => {
+      const said = text.trim();
+      if (!said) return;
+      setError("");
+      setBusy("filling");
+      try {
+        const res = await fetch("/api/extract", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ transcript: said.slice(0, MAX_TRANSCRIPT_CHARS), fields }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not fill the form.");
+        setFields(data.fields);
+        setQuestion({ en: data.nextQuestionEnglish, hi: data.nextQuestionHindi });
+        setLetter("");
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Could not fill the form.");
+      } finally {
+        setBusy(null);
+      }
+    },
+    [fields],
+  );
+
+  const voice = useVoiceInput({
+    provider: health?.speechToText ?? "browser",
+    lang,
+    onTranscript: (text) => {
+      setTranscript(text);
+      void fillForm(text);
+    },
+    onError: setError,
+  });
+
+  const generateLetter = async () => {
+    setError("");
+    setBusy("letter");
+    try {
+      const res = await fetch("/api/letter", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fields }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not write the letter.");
+      setLetter(data.letter);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not write the letter.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const copyLetter = async () => {
+    try {
+      await navigator.clipboard.writeText(letter);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("Couldn't copy automatically. Select the letter text and copy it.");
+    }
+  };
+
+  const updateField = (key: FieldKey, raw: string) => {
+    const value = key === "daysPending" ? (raw === "" ? null : Number.parseInt(raw, 10) || null) : raw === "" ? null : raw;
+    setFields((f) => ({ ...f, [key]: value }));
+  };
+
+  const reset = () => {
+    setFields(EMPTY_FIELDS);
+    setTranscript("");
+    setQuestion(null);
+    setLetter("");
+    setError("");
+  };
+
+  const missing = missingRequired(fields);
+  const requiredCount = FIELD_META.filter((f) => f.required).length;
+  const filledCount = requiredCount - missing.length;
+  const anyFilled = Object.values(fields).some((v) => v !== null && v !== "");
+  const recording = voice.state === "recording";
+  const processing = voice.state === "processing" || busy === "filling";
+
+  return (
+    <main className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-5 px-4 py-6 sm:py-10">
+      <header className="flex flex-col gap-1 text-center">
+        <p className="text-sm font-semibold uppercase tracking-widest text-blue-700 dark:text-blue-400">Sarkar Saathi</p>
+        <h1 className="text-3xl font-bold">Bolo, form bharo</h1>
+        <p className="text-base text-neutral-600 dark:text-neutral-300">
+          Passport stuck? Tell us what happened, in Hindi, Hinglish or English. We fill the grievance form and write the
+          complaint for you.
+        </p>
+        {health && (
+          <p className="mt-1 text-xs text-neutral-500">
+            Speech: {health.speechToText === "sarvam" ? "Sarvam AI" : "browser"} · Form:{" "}
+            {health.formFilling === "claude" ? "Claude" : "demo mode"}
+          </p>
+        )}
+      </header>
+
+      <section className="flex flex-col items-center gap-3 rounded-2xl bg-blue-50 p-5 dark:bg-blue-950/40">
+        {health?.speechToText === "browser" && (
+          <div className="flex gap-2" role="radiogroup" aria-label="Speaking language">
+            {LANGS.map((l) => (
+              <button
+                key={l.code}
+                type="button"
+                role="radio"
+                aria-checked={lang === l.code}
+                disabled={recording}
+                onClick={() => setLang(l.code)}
+                className={`rounded-full px-4 py-2 text-sm font-medium ${
+                  lang === l.code
+                    ? "bg-blue-700 text-white"
+                    : "bg-white text-blue-800 ring-1 ring-blue-200 dark:bg-neutral-900 dark:text-blue-200 dark:ring-blue-800"
+                }`}
+              >
+                {l.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={voice.toggle}
+          disabled={!health || processing}
+          aria-pressed={recording}
+          aria-label={recording ? "Stop speaking" : "Start speaking"}
+          className={`relative flex h-28 w-28 items-center justify-center rounded-full text-white shadow-lg transition focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-300 disabled:opacity-50 ${
+            recording ? "bg-red-600" : "bg-blue-700 hover:bg-blue-800"
+          }`}
+        >
+          {recording && <span className="absolute inset-0 animate-ping rounded-full bg-red-500 opacity-30" />}
+          {recording ? (
+            <span className="h-9 w-9 rounded-md bg-white" aria-hidden="true" />
+          ) : (
+            <svg viewBox="0 0 24 24" className="h-12 w-12" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <rect x="9" y="3" width="6" height="11" rx="3" />
+              <path d="M5 11a7 7 0 0 0 14 0M12 18v3" strokeLinecap="round" />
+            </svg>
+          )}
+        </button>
+        <p className="min-h-6 text-base font-medium" aria-live="polite">
+          {recording
+            ? `Listening… tap to stop (${voice.secondsLeft}s)`
+            : voice.state === "processing"
+              ? "Understanding your voice…"
+              : busy === "filling"
+                ? "Filling your form…"
+                : anyFilled
+                  ? "Tap to add or correct something"
+                  : "Tap and speak"}
+        </p>
+        {recording && voice.liveText && (
+          <p className="w-full rounded-lg bg-white p-3 text-left text-base dark:bg-neutral-900">{voice.liveText}</p>
+        )}
+        <p className="text-center text-xs text-neutral-500">
+          🔒 We don&apos;t store your voice. Never share Aadhaar numbers, OTPs or passwords.
+        </p>
+      </section>
+
+      {question?.en && !recording && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-700 dark:bg-amber-950/40" aria-live="polite">
+          <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">One more thing</p>
+          {question.hi && <p className="text-lg">{question.hi}</p>}
+          <p className="text-base text-neutral-700 dark:text-neutral-300">{question.en}</p>
+        </div>
+      )}
+
+      {error && (
+        <p role="alert" className="rounded-xl bg-red-50 p-4 text-base text-red-800 dark:bg-red-950/50 dark:text-red-200">
+          {error}
+        </p>
+      )}
+
+      <section className="flex flex-col gap-2">
+        <label htmlFor="transcript" className="text-sm font-semibold">
+          What you said <span className="font-normal text-neutral-500">(you can also type or edit)</span>
+        </label>
+        <textarea
+          id="transcript"
+          value={transcript}
+          onChange={(e) => setTranscript(e.target.value)}
+          maxLength={MAX_TRANSCRIPT_CHARS}
+          rows={3}
+          placeholder="e.g. Maine 15 October ko apply kiya tha, 40 din se police verification pending hai…"
+          className="w-full rounded-xl border border-neutral-300 bg-white p-3 text-base dark:border-neutral-700 dark:bg-neutral-900"
+        />
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => fillForm(transcript)}
+            disabled={!transcript.trim() || processing}
+            className="rounded-lg bg-neutral-900 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40 dark:bg-white dark:text-neutral-900"
+          >
+            Fill form from text
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTranscript(SAMPLE_UTTERANCE);
+              void fillForm(SAMPLE_UTTERANCE);
+            }}
+            disabled={processing}
+            className="rounded-lg px-4 py-2.5 text-sm font-semibold text-blue-700 ring-1 ring-blue-200 disabled:opacity-40 dark:text-blue-300 dark:ring-blue-800"
+          >
+            Try a sample
+          </button>
+          {anyFilled && (
+            <button type="button" onClick={reset} className="ml-auto rounded-lg px-4 py-2.5 text-sm text-neutral-600 underline dark:text-neutral-400">
+              Start over
+            </button>
+          )}
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-neutral-200 p-4 dark:border-neutral-800">
+        <div className="mb-3 flex items-baseline justify-between">
+          <h2 className="text-lg font-bold">Passport grievance form</h2>
+          <span className="text-sm text-neutral-600 dark:text-neutral-400">
+            {filledCount}/{requiredCount} filled
+          </span>
+        </div>
+        <div className="mb-4 h-2 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
+          <div className="h-full bg-green-600 transition-all" style={{ width: `${(filledCount / requiredCount) * 100}%` }} />
+        </div>
+        <div className="flex flex-col gap-3">
+          {FIELD_META.map((meta) => {
+            const value = fields[meta.key];
+            const isMissing = meta.required && missing.includes(meta.key);
+            const ring = value !== null && value !== "" ? "border-green-500" : isMissing && anyFilled ? "border-amber-400" : "border-neutral-300 dark:border-neutral-700";
+            const id = `field-${meta.key}`;
+            return (
+              <div key={meta.key} className="flex flex-col gap-1">
+                <label htmlFor={id} className="text-sm font-medium">
+                  {meta.label}
+                  {meta.required && <span className="text-neutral-400"> *</span>}
+                </label>
+                {meta.key === "issueType" ? (
+                  <select
+                    id={id}
+                    value={fields.issueType ?? ""}
+                    onChange={(e) => updateField("issueType", e.target.value)}
+                    className={`rounded-lg border-2 bg-white p-2.5 text-base dark:bg-neutral-900 ${ring}`}
+                  >
+                    <option value="">Select…</option>
+                    {ISSUE_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {ISSUE_LABELS[t]}
+                      </option>
+                    ))}
+                  </select>
+                ) : meta.key === "description" || meta.key === "requestedOutcome" ? (
+                  <textarea
+                    id={id}
+                    rows={2}
+                    value={(value as string | null) ?? ""}
+                    placeholder={meta.hint}
+                    onChange={(e) => updateField(meta.key, e.target.value)}
+                    className={`rounded-lg border-2 bg-white p-2.5 text-base dark:bg-neutral-900 ${ring}`}
+                  />
+                ) : (
+                  <input
+                    id={id}
+                    type={meta.key === "dateApplied" ? "date" : meta.key === "daysPending" ? "number" : "text"}
+                    inputMode={meta.key === "daysPending" ? "numeric" : undefined}
+                    value={value === null ? "" : String(value)}
+                    placeholder={meta.hint}
+                    onChange={(e) => updateField(meta.key, e.target.value)}
+                    className={`rounded-lg border-2 bg-white p-2.5 text-base dark:bg-neutral-900 ${ring}`}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          onClick={generateLetter}
+          disabled={!anyFilled || busy !== null || recording}
+          className="mt-5 w-full rounded-xl bg-green-700 px-4 py-3.5 text-base font-semibold text-white hover:bg-green-800 disabled:opacity-40"
+        >
+          {busy === "letter" ? "Writing your letter…" : missing.length ? "Write complaint letter (with blanks)" : "Write complaint letter"}
+        </button>
+      </section>
+
+      {letter && (
+        <section className="flex flex-col gap-3 rounded-2xl border border-green-300 bg-green-50 p-4 dark:border-green-800 dark:bg-green-950/30">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-bold">Your complaint letter</h2>
+            <button type="button" onClick={copyLetter} className="rounded-lg bg-green-700 px-3 py-2 text-sm font-semibold text-white">
+              {copied ? "Copied ✓" : "Copy"}
+            </button>
+          </div>
+          <pre className="whitespace-pre-wrap font-sans text-base leading-relaxed">{letter}</pre>
+          <p className="text-sm text-neutral-600 dark:text-neutral-400">
+            Fill anything in [square brackets] before sending. Sarkar Saathi is an independent guide, not a government
+            service.
+          </p>
+        </section>
+      )}
+    </main>
+  );
+}

@@ -1,10 +1,14 @@
 import { connection } from "next/server";
-import { config } from "@/lib/config";
+import { config, demoMode } from "@/lib/config";
 
-// Lets the UI (and us) check which mode the server is running in.
-// Never returns secret values, only whether demo mode is on.
+// Tells the UI which providers are active. Never returns secret values.
 export async function GET() {
   // Run at request time so it reflects the deployed environment variables.
   await connection();
-  return Response.json({ ok: true, demoMode: config.demoMode });
+  return Response.json({
+    ok: true,
+    demoMode,
+    speechToText: config.useSarvam ? "sarvam" : "browser",
+    formFilling: config.useClaude ? "claude" : "demo",
+  });
 }
