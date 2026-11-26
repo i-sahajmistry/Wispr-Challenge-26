@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { extractFields, isAnthropicError } from "@/lib/claude";
 import { config } from "@/lib/config";
-import { demoExtract } from "@/lib/demo";
+import { applyRelativeDate, demoExtract, fillAskedField } from "@/lib/demo";
+import { extractFields, isLlmRateLimited } from "@/lib/llm";
 import {
   FIELD_KEYS,
   FIELD_QUESTIONS,
@@ -9,6 +9,7 @@ import {
   MAX_TRANSCRIPT_CHARS,
   mergeFields,
   missingRequired,
+  sanitizeFields,
 } from "@/lib/grievance";
 import { rateLimit, tooManyRequests } from "@/lib/rateLimit";
 import { todayInIndia } from "@/lib/today";
@@ -33,23 +34,25 @@ export async function POST(request: Request) {
   const today = todayInIndia();
 
   try {
-    const extraction = config.useClaude
+    const extraction = config.llm !== "demo"
       ? await extractFields(transcript, fields, today, askedField)
       : demoExtract(transcript, fields, today, askedField);
-    const merged = mergeFields(fields, extraction.fields);
+    const extracted = applyRelativeDate(fillAskedField(extraction.fields, askedField, transcript), transcript, today);
+    const merged = sanitizeFields(mergeFields(fields, extracted), today);
     const nextField = missingRequired(merged)[0] ?? null;
-    // Use the model's phrasing when it gave one; otherwise a standard question for the next missing field.
-    const fallback = nextField ? FIELD_QUESTIONS[nextField] : null;
+    // Always ask our own reviewed question for the next missing field: the model may ask about a
+    // different field, and small models write awkward Hindi.
+    const question = nextField ? FIELD_QUESTIONS[nextField] : null;
     return Response.json({
       fields: merged,
       nextField,
-      nextQuestionEnglish: nextField ? (extraction.nextQuestionEnglish ?? fallback!.en) : null,
-      nextQuestionHindi: nextField ? (extraction.nextQuestionHindi ?? fallback!.hi) : null,
-      demo: !config.useClaude,
+      nextQuestionEnglish: question?.en ?? null,
+      nextQuestionHindi: question?.hi ?? null,
+      demo: config.llm === "demo",
     });
   } catch (error) {
     console.error("extract failed:", error instanceof Error ? error.message : error);
-    const status = isAnthropicError(error) && error.status === 429 ? 429 : 502;
+    const status = isLlmRateLimited(error) ? 429 : 502;
     return Response.json({ error: "Could not fill the form right now. Please try again." }, { status });
   }
 }

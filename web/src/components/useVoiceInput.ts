@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_RECORDING_SECONDS } from "@/lib/grievance";
 
-export type SpeechProvider = "sarvam" | "browser";
+export type SpeechProvider = "server" | "browser";
 export type VoiceState = "idle" | "recording" | "processing";
 
 /** Stop listening after this much quiet once the user has started speaking. */
@@ -37,7 +37,7 @@ function getRecognitionCtor(): RecognitionCtor | null {
 /**
  * Tap to start listening. Listening stops on a second tap, after a short pause
  * once the user has spoken, or after MAX_RECORDING_SECONDS.
- * With "sarvam", audio is recorded and sent to /api/transcribe; with "browser",
+ * With "server", audio is recorded and sent to /api/transcribe (Sarvam or local Whisper); with "browser",
  * the browser's built-in recognition is used and shows live text.
  */
 export function useVoiceInput(options: {
@@ -132,7 +132,7 @@ export function useVoiceInput(options: {
     [armSilenceStop],
   );
 
-  const startSarvam = useCallback(async () => {
+  const startServer = useCallback(async () => {
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -158,6 +158,7 @@ export function useVoiceInput(options: {
       const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
       const form = new FormData();
       form.append("audio", new Blob(chunks, { type }), `speech.${ext}`);
+      form.append("lang", lang);
       try {
         const res = await fetch("/api/transcribe", { method: "POST", body: form });
         const data = await res.json();
@@ -175,7 +176,7 @@ export function useVoiceInput(options: {
     setVoiceState("recording");
     startTimer();
     watchLevel(stream);
-  }, [startTimer, watchLevel]);
+  }, [lang, startTimer, watchLevel]);
 
   const startBrowser = useCallback(() => {
     const Ctor = getRecognitionCtor();
@@ -222,9 +223,9 @@ export function useVoiceInput(options: {
     if (stateRef.current !== "idle") return;
     if (typeof window !== "undefined") window.speechSynthesis?.cancel();
     setLiveText("");
-    if (provider === "sarvam") void startSarvam();
+    if (provider === "server") void startServer();
     else startBrowser();
-  }, [provider, startSarvam, startBrowser]);
+  }, [provider, startServer, startBrowser]);
 
   const toggle = useCallback(() => {
     if (stateRef.current === "recording") stop();

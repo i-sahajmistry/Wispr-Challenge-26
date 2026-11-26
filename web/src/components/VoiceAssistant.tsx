@@ -16,8 +16,10 @@ import {
 import { useVoiceInput, type SpeechProvider } from "@/components/useVoiceInput";
 import { canSpeak, speak, stopSpeaking, warmUpVoices } from "@/components/speak";
 
-type Health = { speechToText: SpeechProvider; formFilling: "claude" | "demo" };
+type Health = { speechInput: SpeechProvider; speechToText: string; formFilling: string };
 type Question = { en: string | null; hi: string | null };
+
+const STT_LABELS: Record<string, string> = { sarvam: "Sarvam AI", whisper: "local Whisper", browser: "browser" };
 
 const LANGS = [
   { code: "hi-IN", label: "हिंदी / Hinglish" },
@@ -56,7 +58,7 @@ export default function VoiceAssistant() {
     fetch("/api/health")
       .then((r) => r.json())
       .then((d: Health) => setHealth(d))
-      .catch(() => setHealth({ speechToText: "browser", formFilling: "demo" }));
+      .catch(() => setHealth({ speechInput: "browser", speechToText: "browser", formFilling: "demo" }));
   }, []);
 
   /** Says a prompt in the chosen language; optionally listens for the reply afterwards. */
@@ -143,7 +145,7 @@ export default function VoiceAssistant() {
   );
 
   const voice = useVoiceInput({
-    provider: health?.speechToText ?? "browser",
+    provider: health?.speechInput ?? "browser",
     lang,
     onTranscript: handleUtterance,
     onError: setError,
@@ -197,8 +199,8 @@ export default function VoiceAssistant() {
         </p>
         {health && (
           <p className="mt-1 text-xs text-neutral-500">
-            Speech: {health.speechToText === "sarvam" ? "Sarvam AI" : "browser"} · Form:{" "}
-            {health.formFilling === "claude" ? "AI" : "demo mode"}
+            Speech: {STT_LABELS[health.speechToText] ?? health.speechToText} · Form:{" "}
+            {health.formFilling === "demo" ? "demo mode" : health.formFilling === "claude" ? "Claude" : health.formFilling}
           </p>
         )}
       </header>

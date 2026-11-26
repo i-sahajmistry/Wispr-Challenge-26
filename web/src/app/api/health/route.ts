@@ -8,7 +8,9 @@ export async function GET() {
   return Response.json({
     ok: true,
     demoMode,
-    speechToText: config.useSarvam ? "sarvam" : "browser",
-    formFilling: config.useClaude ? "claude" : "demo",
+    // "server" means the browser records audio and the server transcribes it.
+    speechInput: config.stt === "browser" ? "browser" : "server",
+    speechToText: config.stt,
+    formFilling: config.llm === "openai-compatible" ? config.llmModel : config.llm,
   });
 }

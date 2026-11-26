@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { writeLetter } from "@/lib/claude";
 import { config } from "@/lib/config";
 import { templateLetter } from "@/lib/demo";
+import { writeLetter } from "@/lib/llm";
 import { GrievanceFieldsSchema } from "@/lib/grievance";
 import { rateLimit, tooManyRequests } from "@/lib/rateLimit";
 import { todayInIndia } from "@/lib/today";
@@ -16,7 +16,7 @@ export async function POST(request: Request) {
   if (!parsed.success) return Response.json({ error: "Invalid form data." }, { status: 400 });
 
   const today = todayInIndia();
-  if (!config.useClaude) {
+  if (config.llm === "demo") {
     return Response.json({ letter: templateLetter(parsed.data.fields, today), demo: true });
   }
   try {

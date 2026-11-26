@@ -10,3 +10,6 @@ Activity_C_Impact.txt
 .env.*
 !.env.example
 node_modules/
+
+# Local model files
+.models/

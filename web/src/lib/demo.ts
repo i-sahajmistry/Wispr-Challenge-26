@@ -7,7 +7,7 @@ import {
   type FieldKey,
   type GrievanceFields,
 } from "@/lib/grievance";
-import type { Extraction } from "@/lib/claude";
+import type { Extraction } from "@/lib/prompts";
 
 /**
  * Demo-mode extraction used when no Claude key is set. It recognises the sample
@@ -61,16 +61,8 @@ export function demoExtract(
   };
 
   // A short reply to a question ("Lucknow", "Sunita Devi") is taken as the answer to that question.
-  if (askedField && fields[askedField] === null) {
-    const answer = cleanAnswer(transcript);
-    if (answer) {
-      if (askedField === "applicantName" || askedField === "passportOffice") fields[askedField] = titleCase(answer);
-      else if (askedField === "applicationNumber") fields.applicationNumber = answer.replace(/\s+/g, "").toUpperCase();
-      else if (askedField === "description" || askedField === "requestedOutcome") fields[askedField] = answer;
-      else if (askedField === "daysPending" && /\d+/.test(answer)) fields.daysPending = Number(answer.match(/\d+/)![0]);
-      else if (askedField === "issueType") fields.issueType = "other";
-    }
-  }
+  Object.assign(fields, fillAskedField(fields, askedField, transcript, true));
+  Object.assign(fields, applyRelativeDate(fields, transcript, today));
 
   // Ask about the first required field still missing after merging with what was already filled.
   const nextMissing = missingRequired(mergeFields(current, fields))[0];
@@ -80,6 +72,50 @@ export function demoExtract(
     nextQuestionEnglish: question?.en ?? null,
     nextQuestionHindi: question?.hi ?? null,
   };
+}
+
+/**
+ * "40 din pehle" / "40 days ago" / "40 दिन पहले": work out the date in code, because small
+ * models get the arithmetic wrong (e.g. 61 days and the wrong date for "40 din pehle").
+ */
+export function applyRelativeDate(fields: GrievanceFields, transcript: string, today: string): GrievanceFields {
+  const t = transcript.toLowerCase().replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x0966));
+  const days = t.match(/(\d{1,4})\s*(?:din|days?|दिन)\s*(?:pehle|pahle|ago|back|पहले|पूर्व)/)?.[1];
+  if (!days) return fields;
+  const n = Number(days);
+  const date = new Date(Date.parse(today) - n * 86_400_000).toISOString().slice(0, 10);
+  return { ...fields, dateApplied: date, daysPending: n };
+}
+
+/**
+ * If the field the app asked about is still empty, treat a short reply as its answer
+ * (e.g. "Lucknow" after "Which passport office?"). Used in demo mode and as a safety net
+ * when a small LLM misses an obvious answer. `allFields` also allows free-text fields.
+ */
+export function fillAskedField(
+  fields: GrievanceFields,
+  askedField: FieldKey | null,
+  transcript: string,
+  allFields = false,
+): GrievanceFields {
+  const f = { ...fields };
+  if (!askedField || f[askedField] !== null) return f;
+  const answer = cleanAnswer(transcript);
+  if (!answer || (!allFields && answer.split(/\s+/).length > 8)) return f;
+  if (askedField === "applicantName" || askedField === "passportOffice") {
+    // Only take Latin-script names here; Devanagari needs the model to transliterate.
+    if (/^[A-Za-z .'-]+$/.test(answer)) f[askedField] = titleCase(answer);
+  } else if (askedField === "applicationNumber") {
+    const compact = answer.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+    if (/^[A-Z]{2}\d{6,}$/.test(compact)) f.applicationNumber = compact;
+  } else if (askedField === "daysPending" && /\d+/.test(answer)) {
+    f.daysPending = Number(answer.match(/\d+/)![0]);
+  } else if (allFields && (askedField === "description" || askedField === "requestedOutcome")) {
+    f[askedField] = answer;
+  } else if (allFields && askedField === "issueType") {
+    f.issueType = "other";
+  }
+  return f;
 }
 
 /** Strips common lead-ins and fillers from a short spoken answer. */

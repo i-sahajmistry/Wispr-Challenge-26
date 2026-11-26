@@ -82,6 +82,23 @@ export function missingRequired(fields: GrievanceFields): FieldKey[] {
   );
 }
 
+/**
+ * Cleans values that small models and speech recognition often get wrong:
+ * stray punctuation in file numbers, impossible dates, and day counts that
+ * contradict the application date.
+ */
+export function sanitizeFields(fields: GrievanceFields, today: string): GrievanceFields {
+  const f = { ...fields };
+  if (f.applicationNumber) f.applicationNumber = f.applicationNumber.toUpperCase().replace(/[^A-Z0-9]/g, "") || null;
+  if (f.dateApplied && (!/^\d{4}-\d{2}-\d{2}$/.test(f.dateApplied) || f.dateApplied > today)) f.dateApplied = null;
+  if (f.daysPending !== null && f.daysPending < 0) f.daysPending = null;
+  if (f.dateApplied && f.daysPending !== null) {
+    const daysSince = Math.round((Date.parse(today) - Date.parse(f.dateApplied)) / 86_400_000);
+    if (f.daysPending > daysSince) f.daysPending = daysSince;
+  }
+  return f;
+}
+
 /** New non-empty values win; anything the new extraction left empty keeps its old value. */
 export function mergeFields(current: GrievanceFields, update: Partial<GrievanceFields>): GrievanceFields {
   const merged = { ...current };

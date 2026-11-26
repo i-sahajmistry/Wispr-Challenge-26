@@ -2,22 +2,32 @@
 // it reads secret environment variables.
 import "server-only";
 
-const forceDemo = process.env.DEMO_MODE === "true";
-const anthropicKey = process.env.ANTHROPIC_API_KEY?.trim() || "";
-const sarvamKey = process.env.SARVAM_API_KEY?.trim() || "";
+const env = (name: string) => process.env[name]?.trim() || "";
+const forceDemo = env("DEMO_MODE") === "true";
+
+const sarvamKey = env("SARVAM_API_KEY");
+const whisperUrl = env("WHISPER_URL").replace(/\/+$/, "");
+const llmBaseUrl = env("LLM_BASE_URL").replace(/\/+$/, "");
+const anthropicKey = env("ANTHROPIC_API_KEY");
 
 /**
- * Each paid service switches to a free fallback when its key is missing,
- * so the app always starts without any secret keys:
- * - speech-to-text: Sarvam on the server, otherwise the browser's own recognition
- * - form filling and letters: Claude, otherwise canned demo replies and a letter template
- * DEMO_MODE=true forces both fallbacks even when keys are set.
+ * Every paid or local service switches to a free fallback when it isn't configured,
+ * so the app always starts without any secret keys.
+ * - speech-to-text: Sarvam → local Whisper server → the browser's own recognition
+ * - form filling and letters: OpenAI-compatible server (Ollama, vLLM, Sarvam) → Claude → demo mode
+ * DEMO_MODE=true forces every fallback even when keys are set.
  */
 export const config = {
-  useClaude: !forceDemo && Boolean(anthropicKey),
-  useSarvam: !forceDemo && Boolean(sarvamKey),
+  stt: forceDemo ? "browser" : sarvamKey ? "sarvam" : whisperUrl ? "whisper" : "browser",
+  llm: forceDemo ? "demo" : llmBaseUrl ? "openai-compatible" : anthropicKey ? "claude" : "demo",
   sarvamKey,
-  anthropicModel: process.env.ANTHROPIC_MODEL?.trim() || "claude-opus-5-5",
+  whisperUrl,
+  llmBaseUrl,
+  llmApiKey: env("LLM_API_KEY"),
+  llmModel: env("LLM_MODEL") || "qwen3:4b-instruct",
+  llmReasoningEffort: env("LLM_REASONING_EFFORT") || "none",
+  llmTimeoutMs: Number(env("LLM_TIMEOUT_MS")) || 120_000,
+  anthropicModel: env("ANTHROPIC_MODEL") || "claude-opus-5-5",
 } as const;
 
-export const demoMode = !config.useClaude;
+export const demoMode = config.llm === "demo";
