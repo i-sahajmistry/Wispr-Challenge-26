@@ -1,0 +1,10 @@
+# Round 1 drafts (kept local)
+Wispr.docx
+Activity_C_Impact.txt
+
+# macOS
+.DS_Store
+
+# Secrets
+.env
+.env.*
