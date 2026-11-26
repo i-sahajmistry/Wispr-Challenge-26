@@ -1,5 +1,5 @@
 import "server-only";
-import { ISSUE_LABELS, type GrievanceFields } from "@/lib/grievance";
+import { FIELD_QUESTIONS, ISSUE_LABELS, mergeFields, missingRequired, type GrievanceFields } from "@/lib/grievance";
 import type { Extraction } from "@/lib/claude";
 
 /**
@@ -7,7 +7,7 @@ import type { Extraction } from "@/lib/claude";
  * utterance (and similar phrasing) with simple patterns so the full journey can be
  * shown without any paid API. It is not meant to understand arbitrary speech.
  */
-export function demoExtract(transcript: string, today: string): Extraction {
+export function demoExtract(transcript: string, current: GrievanceFields, today: string): Extraction {
   const t = transcript.toLowerCase();
   const name = transcript.match(/(?:mera naam|my name is|मेरा नाम)\s+([A-Za-zऀ-ॿ]+(?:\s+[A-Za-zऀ-ॿ]+)?)/i)?.[1];
   const fileNo = transcript.match(/\b([A-Z]{2}\d{9,13})\b/i)?.[1];
@@ -48,10 +48,13 @@ export function demoExtract(transcript: string, today: string): Extraction {
           : null,
   };
 
+  // Ask about the first required field still missing after merging with what was already filled.
+  const nextMissing = missingRequired(mergeFields(current, fields))[0];
+  const question = nextMissing ? FIELD_QUESTIONS[nextMissing] : null;
   return {
     fields,
-    nextQuestionEnglish: fields.applicantName ? null : "What is your full name as on the application?",
-    nextQuestionHindi: fields.applicantName ? null : "आवेदन में लिखा आपका पूरा नाम क्या है?",
+    nextQuestionEnglish: question?.en ?? null,
+    nextQuestionHindi: question?.hi ?? null,
   };
 }
 

@@ -53,6 +53,18 @@ export const FIELD_META: { key: FieldKey; label: string; hint: string; required:
   { key: "requestedOutcome", label: "What you want done", hint: "e.g. complete police verification", required: true },
 ];
 
+/** Plain follow-up questions per field, used when no LLM is available to phrase one. */
+export const FIELD_QUESTIONS: Record<FieldKey, { en: string; hi: string }> = {
+  applicantName: { en: "What is your full name as on the application?", hi: "आवेदन में लिखा आपका पूरा नाम क्या है?" },
+  applicationNumber: { en: "What is your passport application or file number?", hi: "आपका पासपोर्ट आवेदन या फ़ाइल नंबर क्या है?" },
+  passportOffice: { en: "Which passport office or Passport Seva Kendra did you apply at?", hi: "आपने किस पासपोर्ट ऑफ़िस या पासपोर्ट सेवा केंद्र में आवेदन किया था?" },
+  dateApplied: { en: "On which date did you apply?", hi: "आपने किस तारीख़ को आवेदन किया था?" },
+  issueType: { en: "What is the problem with your application?", hi: "आपके आवेदन में क्या समस्या है?" },
+  daysPending: { en: "How many days has it been pending?", hi: "कितने दिनों से यह रुका हुआ है?" },
+  description: { en: "Please tell us briefly what happened.", hi: "कृपया थोड़े में बताइए कि क्या हुआ।" },
+  requestedOutcome: { en: "What would you like the passport office to do?", hi: "आप पासपोर्ट ऑफ़िस से क्या करवाना चाहते हैं?" },
+};
+
 export function missingRequired(fields: GrievanceFields): FieldKey[] {
   return FIELD_META.filter((f) => f.required && (fields[f.key] === null || fields[f.key] === "")).map(
     (f) => f.key,

@@ -25,7 +25,7 @@ export async function POST(request: Request) {
   try {
     const extraction = config.useClaude
       ? await extractFields(transcript, fields, today)
-      : demoExtract(transcript, today);
+      : demoExtract(transcript, fields, today);
     return Response.json({
       fields: mergeFields(fields, extraction.fields),
       nextQuestionEnglish: extraction.nextQuestionEnglish,
