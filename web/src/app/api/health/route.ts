@@ -11,6 +11,9 @@ export async function GET() {
     // "server" means the browser records audio and the server transcribes it.
     speechInput: config.stt === "browser" ? "browser" : "server",
     speechToText: config.stt,
-    formFilling: config.llm === "openai-compatible" ? config.llmModel : config.llm,
+    formFilling:
+      config.llm === "openai-compatible" ? config.llmModel : config.llm === "sarvam" ? config.sarvamLlmModel : config.llm,
+    // Model used when a visitor pastes their own Sarvam key.
+    sarvamModel: config.sarvamLlmModel,
   });
 }

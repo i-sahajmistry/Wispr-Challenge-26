@@ -15,8 +15,10 @@ import {
 } from "@/lib/grievance";
 import { useVoiceInput, type SpeechProvider } from "@/components/useVoiceInput";
 import { canSpeak, speak, stopSpeaking, warmUpVoices } from "@/components/speak";
+import SarvamKeyPanel from "@/components/SarvamKeyPanel";
+import { useSarvamKey } from "@/components/useSarvamKey";
 
-type Health = { speechInput: SpeechProvider; speechToText: string; formFilling: string };
+type Health = { speechInput: SpeechProvider; speechToText: string; formFilling: string; sarvamModel?: string };
 type Question = { en: string | null; hi: string | null };
 
 const STT_LABELS: Record<string, string> = { sarvam: "Sarvam AI", whisper: "local Whisper", browser: "browser" };
@@ -49,6 +51,7 @@ export default function VoiceAssistant() {
   const [readAloud, setReadAloud] = useState(true);
   const [handsFree, setHandsFree] = useState(true);
   const [speaking, setSpeaking] = useState(false);
+  const sarvam = useSarvamKey();
 
   // Lets callbacks defined before the voice hook start listening again.
   const startListeningRef = useRef<() => void>(() => {});
@@ -82,7 +85,7 @@ export default function VoiceAssistant() {
     try {
       const res = await fetch("/api/letter", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...sarvam.headers },
         body: JSON.stringify({ fields }),
       });
       const data = await res.json();
@@ -96,7 +99,7 @@ export default function VoiceAssistant() {
     } finally {
       setBusy(null);
     }
-  }, [fields, say]);
+  }, [fields, say, sarvam.headers]);
 
   const fillForm = useCallback(
     async (text: string) => {
@@ -107,7 +110,7 @@ export default function VoiceAssistant() {
       try {
         const res = await fetch("/api/extract", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...sarvam.headers },
           body: JSON.stringify({ transcript: said.slice(0, MAX_TRANSCRIPT_CHARS), fields, askedField }),
         });
         const data = await res.json();
@@ -129,7 +132,7 @@ export default function VoiceAssistant() {
         setBusy(null);
       }
     },
-    [fields, askedField, say],
+    [fields, askedField, say, sarvam.headers],
   );
 
   /** Every utterance is either a short command ("repeat", "ho gaya") or an answer for the form. */
@@ -145,8 +148,10 @@ export default function VoiceAssistant() {
   );
 
   const voice = useVoiceInput({
-    provider: health?.speechInput ?? "browser",
+    // With the visitor's own Sarvam key, audio always goes to the server for Sarvam to transcribe.
+    provider: sarvam.key ? "server" : (health?.speechInput ?? "browser"),
     lang,
+    headers: sarvam.headers,
     onTranscript: handleUtterance,
     onError: setError,
   });
@@ -199,11 +204,16 @@ export default function VoiceAssistant() {
         </p>
         {health && (
           <p className="mt-1 text-xs text-neutral-500">
-            Speech: {STT_LABELS[health.speechToText] ?? health.speechToText} · Form:{" "}
-            {health.formFilling === "demo" ? "demo mode" : health.formFilling === "claude" ? "Claude" : health.formFilling}
+            {sarvam.key
+              ? `Speech: Sarvam AI · Form: ${health.sarvamModel ?? "sarvam-105b"} (your key)`
+              : `Speech: ${STT_LABELS[health.speechToText] ?? health.speechToText} · Form: ${
+                  health.formFilling === "demo" ? "demo mode" : health.formFilling === "claude" ? "Claude" : health.formFilling
+                }`}
           </p>
         )}
       </header>
+
+      <SarvamKeyPanel activeKey={sarvam.key} remembered={sarvam.remembered} onSave={sarvam.save} onClear={sarvam.clear} />
 
       <section className="flex flex-col items-center gap-3 rounded-2xl bg-blue-50 p-5 dark:bg-blue-950/40">
         <div className="flex gap-2" role="radiogroup" aria-label="Language">

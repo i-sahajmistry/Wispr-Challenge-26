@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { config } from "@/lib/config";
 import { applyRelativeDate, demoExtract, fillAskedField } from "@/lib/demo";
-import { extractFields, isLlmRateLimited } from "@/lib/llm";
+import { KEY_REJECTED_MESSAGE, extractFields, isKeyRejected, isLlmRateLimited } from "@/lib/llm";
+import { providersFor } from "@/lib/providers";
 import {
   FIELD_KEYS,
   FIELD_QUESTIONS,
@@ -32,10 +32,11 @@ export async function POST(request: Request) {
   const { transcript, fields } = parsed.data;
   const askedField = parsed.data.askedField ?? null;
   const today = todayInIndia();
+  const providers = providersFor(request);
 
   try {
-    const extraction = config.llm !== "demo"
-      ? await extractFields(transcript, fields, today, askedField)
+    const extraction = providers.llm !== "demo"
+      ? await extractFields(providers, transcript, fields, today, askedField)
       : demoExtract(transcript, fields, today, askedField);
     const extracted = applyRelativeDate(fillAskedField(extraction.fields, askedField, transcript), transcript, today);
     const merged = sanitizeFields(mergeFields(fields, extracted), today);
@@ -48,10 +49,11 @@ export async function POST(request: Request) {
       nextField,
       nextQuestionEnglish: question?.en ?? null,
       nextQuestionHindi: question?.hi ?? null,
-      demo: config.llm === "demo",
+      demo: providers.llm === "demo",
     });
   } catch (error) {
     console.error("extract failed:", error instanceof Error ? error.message : error);
+    if (isKeyRejected(error)) return Response.json({ error: KEY_REJECTED_MESSAGE }, { status: 401 });
     const status = isLlmRateLimited(error) ? 429 : 502;
     return Response.json({ error: "Could not fill the form right now. Please try again." }, { status });
   }

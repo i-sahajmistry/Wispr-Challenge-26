@@ -43,6 +43,8 @@ function getRecognitionCtor(): RecognitionCtor | null {
 export function useVoiceInput(options: {
   provider: SpeechProvider;
   lang: string;
+  /** Extra headers for /api/transcribe, e.g. the visitor's own Sarvam key. */
+  headers?: Record<string, string>;
   onTranscript: (text: string) => void;
   onError: (message: string) => void;
 }) {
@@ -160,7 +162,7 @@ export function useVoiceInput(options: {
       form.append("audio", new Blob(chunks, { type }), `speech.${ext}`);
       form.append("lang", lang);
       try {
-        const res = await fetch("/api/transcribe", { method: "POST", body: form });
+        const res = await fetch("/api/transcribe", { method: "POST", body: form, headers: callbacks.current.headers });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Could not transcribe the audio.");
         if (!data.transcript) throw new Error("We couldn't hear anything. Please try again, a little closer to the mic.");

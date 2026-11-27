@@ -1,5 +1,4 @@
 import "server-only";
-import { config } from "@/lib/config";
 
 const SARVAM_STT_URL = "https://api.sarvam.ai/speech-to-text";
 
@@ -15,18 +14,26 @@ export class SarvamError extends Error {
 /**
  * Transcribes a short clip (under ~30 seconds) with Sarvam's Saaras model.
  * "codemix" mode keeps English words in English and writes Hindi in Devanagari,
- * which suits Hinglish speech. Language is auto-detected.
+ * which suits Hinglish speech. `languageCode` is "hi-IN", "en-IN" or "unknown" (auto-detect).
  */
-export async function transcribeWithSarvam(audio: Blob, filename: string): Promise<{ transcript: string; languageCode: string | null }> {
+export async function transcribeWithSarvam(
+  audio: Blob,
+  filename: string,
+  key: string,
+  languageCode: string,
+): Promise<{ transcript: string; languageCode: string | null }> {
+  // Browsers label recordings "audio/webm;codecs=opus" (Chrome) or "audio/mp4;codecs=..." (Safari);
+  // Sarvam accepts only the bare type, so drop the parameters.
+  const baseType = audio.type.split(";")[0].trim() || "audio/webm";
   const form = new FormData();
-  form.append("file", audio, filename);
+  form.append("file", new Blob([audio], { type: baseType }), filename);
   form.append("model", "saaras:v4");
   form.append("mode", "codemix");
-  form.append("language_code", "unknown");
+  form.append("language_code", languageCode);
 
   const res = await fetch(SARVAM_STT_URL, {
     method: "POST",
-    headers: { "api-subscription-key": config.sarvamKey },
+    headers: { "api-subscription-key": key },
     body: form,
     signal: AbortSignal.timeout(30_000),
   });
