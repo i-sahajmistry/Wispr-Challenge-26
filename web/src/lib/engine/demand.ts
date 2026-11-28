@@ -54,6 +54,7 @@ export type ProductForecast = {
   category: string;
   essential: boolean;
   supplier: string | null;
+  supplierId: string | null;
   stock: number;
   costPaise: number;
   pricePaise: number;
@@ -62,6 +63,9 @@ export type ProductForecast = {
   perDay: number;
   /** Change over the last two weeks, applied to the forecast (1 = flat). */
   trend: number;
+  /** How much a single day's sales typically differ from the forecast, in units. */
+  sigma: number;
+  shelfLifeDays: number | null;
   /** Expected units per forecast day; the first day counts only what is left of today. */
   daily: number[];
   /** Expected units over the first 7 days, with an 80% range. */
@@ -260,12 +264,15 @@ export function forecastProduct(p: ProductHistory, input: Omit<DemandInput, "pro
     category: p.category,
     essential: p.essential,
     supplier: p.supplier?.name ?? null,
+    supplierId: p.supplier?.id ?? null,
     stock: p.stock,
     costPaise: p.costPaise,
     pricePaise: p.pricePaise,
     packSize: pack,
     perDay: round2(perDay),
     trend: round2(lv.trend),
+    sigma: round2(lv.sigma),
+    shelfLifeDays: p.shelfLifeDays,
     daily: daily.map(round2),
     week: { expected: round2(week), low: round2(Math.max(0, week - spread)), high: round2(week + spread) },
     coverDays: coverDays === null ? null : round2(coverDays),

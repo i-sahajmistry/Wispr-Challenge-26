@@ -224,7 +224,7 @@ function StockActions({ f }: { f: Forecast }) {
   const expiry = products.filter((p) => p.expiry && p.expiry.costPaise >= 10_000);
   return (
     <Card>
-      <CardHeader icon={<TruckIcon size={24} className="text-sky-700" />} title="Stock: what to do" href="/inventory" linkLabel="Stock" />
+      <CardHeader icon={<TruckIcon size={24} className="text-sky-700" />} title="Stock: what to do" href="/plan" linkLabel="Purchase plan" />
       <div className="flex flex-col gap-5">
         {out.length > 0 && (
           <Group title="Will run out before the next delivery" tone="red">

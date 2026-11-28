@@ -1,6 +1,7 @@
 // Checks the money engine's arithmetic without a database. Run: npm run engine:check
 import { projectCash, type CashInput } from "../src/lib/engine/cashflow";
 import { backtest, deliveries, forecastProduct, type ProductHistory } from "../src/lib/engine/demand";
+import { bestBasket, expectedSales, idealBasket, productOptions, type ProductOptions } from "../src/lib/engine/optimizer";
 import { buildMoneyPanel, buildPnl, fixedAllocation, type FlowRow } from "../src/lib/engine/profit";
 import { FLAT, dayList, learnSeasonality, weekdayOf } from "../src/lib/engine/seasonality";
 import { addDays, addMonths, daysInMonth } from "../src/lib/time";
@@ -105,6 +106,44 @@ check(cash.days.reduce((s, d) => s + d.collectionsPaise, 0) === 100_000, "collec
 check(cash.days[9].restockPaise === 400_000 && cash.days[12].restockPaise === 300_000, "restock is paid after the supplier's credit days", `${cash.days[9].restockPaise} ${cash.days[12].restockPaise}`);
 check(cash.days.every((d) => d.lowClosingPaise <= d.closingPaise), "pessimistic line never above the expected one");
 check(cash.crunch?.day === addDays(today, 3) || (cash.crunch === null && cash.lowest.paise >= cashIn.bufferPaise), "crunch = first night below the buffer", JSON.stringify(cash.crunch?.day));
+
+// Optimizer: exact, within budget, whole packs, more money never hurts
+check(expectedSales(10, 0, 4) === 4 && expectedSales(10, 0, 15) === 10 && Math.abs(expectedSales(10, 3, 1000) - 10) < 1e-6, "expected sales = min(demand, stock), smoothed by the spread");
+const longDays = dayList(addDays(today, -28), 28);
+const opts: ProductOptions[] = [
+  { name: "Rice", sold: 12, stock: 10, pack: 25, cost: 4800, price: 5600, essential: true },
+  { name: "Sugar", sold: 9, stock: 4, pack: 25, cost: 4200, price: 4800, essential: true },
+  { name: "Maggi", sold: 9, stock: 8, pack: 12, cost: 1300, price: 1500, essential: false },
+  { name: "Soap", sold: 3, stock: 2, pack: 4, cost: 3400, price: 3800, essential: false },
+  { name: "Oil", sold: 4, stock: 60, pack: 12, cost: 14200, price: 15800, essential: false },
+].map((x, i) => productOptions(forecastProduct(steady({ id: `p${i}`, name: x.name, stock: x.stock, packSize: x.pack, costPaise: x.cost, pricePaise: x.price, essential: x.essential, days: undefined, sold: longDays.map(() => x.sold), opening: longDays.map(() => 200) } as Partial<ProductHistory>), { ...base, days: longDays, horizon: 30 }), today));
+const brute = (budget: number) => {
+  let best = 0;
+  const walk = (i: number, cost: number, value: number) => {
+    if (cost > budget) return;
+    if (i === opts.length) return void (best = Math.max(best, value));
+    for (const c of opts[i].choices) walk(i + 1, cost + Math.ceil(c.costPaise / 1000) * 1000, value + c.valuePaise);
+  };
+  walk(0, 0, 0);
+  return best;
+};
+let exact = true;
+let prev = -1;
+let within = true;
+let monotone = true;
+for (const budget of [0, 200_000, 500_000, 800_000, 1_200_000, 2_000_000]) {
+  const b = bestBasket(opts, budget, today);
+  if (Math.abs(b.valuePaise - brute(budget)) > opts.length) exact = false;
+  if (b.costPaise > budget && b.costPaise !== idealBasket(opts, today).costPaise) within = false;
+  if (b.valuePaise < prev) monotone = false;
+  prev = b.valuePaise;
+}
+check(exact, "basket matches a brute-force search over every mix");
+check(within, "basket never costs more than the budget");
+check(monotone, "more budget never gives less profit");
+const ideal = idealBasket(opts, today);
+check(ideal.lines.every((l) => Math.abs(l.qty / l.packSize - Math.round(l.qty / l.packSize)) < 1e-9), "every line is whole packs");
+check(!ideal.lines.some((l) => l.name === "Oil"), "15 days of stock: not bought even with unlimited money");
 
 console.log(failed ? `\n${failed} failed` : "\nAll passed");
 process.exit(failed ? 1 : 0);

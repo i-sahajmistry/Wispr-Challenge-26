@@ -3,8 +3,8 @@ import { sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { addDays, istDate, istDayStart } from "@/lib/time";
 import { balancesAt, getFixedCosts, getPayables } from "./books";
-import { projectCash } from "./cashflow";
-import { backtest, forecastDemand, productSeries, type ProductHistory } from "./demand";
+import { projectCash, type CashInput } from "./cashflow";
+import { backtest, forecastDemand, productSeries, type DemandForecast, type ProductHistory } from "./demand";
 import { dayFactor, dayList, festivalOn, learnSeasonality, weekdayOf } from "./seasonality";
 
 // Loads the shop's history once and runs the demand and cash forecasts over it.
@@ -20,7 +20,8 @@ async function rows<T>(query: SQL): Promise<T[]> {
 const n = (v: unknown) => Number(v ?? 0);
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
-export async function getForecast(horizon = 7, now = new Date()) {
+/** Everything the forecasts and the purchase plan need, read once. */
+export async function loadShop(now = new Date()) {
   const today = istDate(now);
   const days = dayList(addDays(today, -HISTORY_DAYS), HISTORY_DAYS);
   const start = istDayStart(days[0]);
@@ -106,20 +107,6 @@ export async function getForecast(horizon = 7, now = new Date()) {
   const swing = salesPerDay > 0 && deseason.length > 1 ? Math.sqrt(sum(deseason.map((x) => (x / salesPerDay - 1) ** 2)) / (deseason.length - 1)) : 0.15;
   const todayRemaining = n(timing.total) > 0 ? n(timing.after) / n(timing.total) : 0.5;
 
-  const demand = forecastDemand({ today, todayRemaining, days, seasonality, products: history, horizon });
-
-  // Usual restocking, per supplier: the recommended next order, then what sells in between.
-  const bySupplier = new Map<string, { supplier: string; creditDays: number; visitDays: number[]; firstOrderPaise: number; dailyCostPaise: number[] }>();
-  for (const p of history) {
-    if (!p.supplier) continue;
-    const f = demand.products.find((x) => x.id === p.id)!;
-    const s = bySupplier.get(p.supplier.id) ?? { supplier: p.supplier.name, creditDays: p.supplier.creditDays, visitDays: p.supplier.visitDays, firstOrderPaise: 0, dailyCostPaise: new Array(horizon).fill(0) };
-    s.firstOrderPaise += f.order.costPaise;
-    f.daily.forEach((q, d) => (s.dailyCostPaise[d] += q * p.costPaise));
-    bySupplier.set(p.supplier.id, s);
-  }
-  const restock = [...bySupplier.values()];
-
   // Customers' own pace of paying back, from the last 8 weeks.
   const late = (c: (typeof customers)[number]) => {
     if (n(c.owed) <= 0) return false;
@@ -134,42 +121,92 @@ export async function getForecast(horizon = 7, now = new Date()) {
   // Owner's weekly take-home: the usual weekday and the average week.
   const weekdays = owner.map((o) => weekdayOf(o.day));
   const usual = weekdays.length ? [0, 1, 2, 3, 4, 5, 6].reduce((best, w) => (weekdays.filter((x) => x === w).length > weekdays.filter((x) => x === best).length ? w : best), weekdays[0]) : null;
-  const ownerPlan = usual === null ? null : { weekday: usual, amountPaise: Math.round(sum(owner.map((o) => n(o.amount))) / 8) };
 
-  const expensesPerDay = n(expenses.total) / 28;
-  const fixedPerDay = sum(obligations.filter((o) => o.recurrence === "monthly").map((o) => o.amountPaise)) / 30;
-  const payOnDelivery = sum(restock.filter((s) => s.creditDays === 0).map((s) => sum(s.dailyCostPaise.slice(1)) / Math.max(1, horizon - 1)));
-  const bufferPaise = Math.round((BUFFER_DAYS * (expensesPerDay + fixedPerDay + payOnDelivery)) / 100_000) * 100_000;
-
-  const cash = projectCash({
+  return {
     today,
-    todayRemaining,
-    horizon,
-    startPaise: balances.cash + balances.bank,
+    days,
+    history,
+    shopSales,
     seasonality,
+    todayRemaining,
     salesPerDayPaise: salesPerDay,
     salesSwing: swing,
     paidShare: n(split.total) > 0 ? n(split.paid) / n(split.total) : 0.8,
     customers: owing,
-    bills: payables.bills.map((b) => ({ on: b.dueOn, title: b.supplier, amountPaise: b.owedPaise })),
-    obligations: obligations.map((o) => ({ title: o.title, kind: o.kind, amountPaise: o.amountPaise, nextDueOn: o.nextDueOn, recurrence: o.recurrence })),
-    expensesPerDayPaise: expensesPerDay,
-    owner: ownerPlan,
+    payables,
+    obligations,
+    expensesPerDayPaise: n(expenses.total) / 28,
+    owner: usual === null ? null : { weekday: usual, amountPaise: Math.round(sum(owner.map((o) => n(o.amount))) / 8) },
     ownerTakenToday: owner.some((o) => o.day === today),
+    balances,
+  };
+}
+
+export type Shop = Awaited<ReturnType<typeof loadShop>>;
+
+export const demandFor = (shop: Shop, horizon: number) =>
+  forecastDemand({ today: shop.today, todayRemaining: shop.todayRemaining, days: shop.days, seasonality: shop.seasonality, products: shop.history, horizon });
+
+/**
+ * The cash projection's inputs. Each supplier's next delivery is `firstOrders` (paise by supplier
+ * id) when given, else the forecast's recommended order; later deliveries replace what sold.
+ */
+export function cashInputFor(shop: Shop, demand: DemandForecast, horizon: number, firstOrders?: Map<string, number>): CashInput {
+  const bySupplier = new Map<string, CashInput["restock"][number]>();
+  const forecastOf = new Map(demand.products.map((f) => [f.id, f]));
+  for (const p of shop.history) {
+    if (!p.supplier) continue;
+    const f = forecastOf.get(p.id)!;
+    const s = bySupplier.get(p.supplier.id) ?? { supplier: p.supplier.name, creditDays: p.supplier.creditDays, visitDays: p.supplier.visitDays, firstOrderPaise: firstOrders?.get(p.supplier.id) ?? 0, dailyCostPaise: new Array(horizon).fill(0) };
+    if (!firstOrders) s.firstOrderPaise += f.order.costPaise;
+    f.daily.slice(0, horizon).forEach((q, d) => (s.dailyCostPaise[d] += q * p.costPaise));
+    bySupplier.set(p.supplier.id, s);
+  }
+  const restock = [...bySupplier.values()];
+  const fixedPerDay = sum(shop.obligations.filter((o) => o.recurrence === "monthly").map((o) => o.amountPaise)) / 30;
+  // The cushion: a few days of running costs and pay-on-delivery stock (from the usual orders).
+  const usualDaily = new Map<string, number[]>();
+  for (const p of shop.history) {
+    if (!p.supplier || p.supplier.creditDays > 0) continue;
+    const f = forecastOf.get(p.id)!;
+    usualDaily.set(p.id, f.daily.slice(1, horizon).map((q) => q * p.costPaise));
+  }
+  const payOnDelivery = sum([...usualDaily.values()].map((xs) => sum(xs))) / Math.max(1, horizon - 1);
+  const bufferPaise = Math.round((BUFFER_DAYS * (shop.expensesPerDayPaise + fixedPerDay + payOnDelivery)) / 100_000) * 100_000;
+  return {
+    today: shop.today,
+    todayRemaining: shop.todayRemaining,
+    horizon,
+    startPaise: shop.balances.cash + shop.balances.bank,
+    seasonality: shop.seasonality,
+    salesPerDayPaise: shop.salesPerDayPaise,
+    salesSwing: shop.salesSwing,
+    paidShare: shop.paidShare,
+    customers: shop.customers,
+    bills: shop.payables.bills.map((b) => ({ on: b.dueOn, title: b.supplier, amountPaise: b.owedPaise })),
+    obligations: shop.obligations.map((o) => ({ title: o.title, kind: o.kind, amountPaise: o.amountPaise, nextDueOn: o.nextDueOn, recurrence: o.recurrence })),
+    expensesPerDayPaise: shop.expensesPerDayPaise,
+    owner: shop.owner,
+    ownerTakenToday: shop.ownerTakenToday,
     restock,
     bufferPaise,
-  });
+  };
+}
 
+export async function getForecast(horizon = 7, now = new Date()) {
+  const shop = await loadShop(now);
+  const demand = demandFor(shop, horizon);
+  const cash = projectCash(cashInputFor(shop, demand, horizon));
   return {
-    today,
+    today: shop.today,
     horizon,
-    balances,
+    balances: shop.balances,
     demand,
     cash,
-    seasonality,
-    salesPerDayPaise: Math.round(salesPerDay),
-    lateCustomers: owing.filter((c) => c.late).sort((a, b) => b.owedPaise - a.owedPaise),
-    accuracy: backtest(days, shopSales, history),
+    seasonality: shop.seasonality,
+    salesPerDayPaise: Math.round(shop.salesPerDayPaise),
+    lateCustomers: shop.customers.filter((c) => c.late).sort((a, b) => b.owedPaise - a.owedPaise),
+    accuracy: backtest(shop.days, shop.shopSales, shop.history),
   };
 }
 

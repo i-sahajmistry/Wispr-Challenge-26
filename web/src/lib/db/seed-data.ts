@@ -132,7 +132,7 @@ export const ESSENTIALS = [
 ];
 
 // Money: the drawer and bank on day one, and the shop's fixed monthly payments (rupees).
-export const OPENING_CASH = { drawer: 8000, bank: 22000 };
+export const OPENING_CASH = { drawer: 8000, bank: 36000 };
 export const FIXED_COSTS: { kind: "rent" | "salary" | "electricity"; title: string; amount: number; day: number }[] = [
   { kind: "rent", title: "Dukaan ka kiraya", amount: 11000, day: 1 },
   { kind: "salary", title: "Helper (Raju) ki salary", amount: 7500, day: 1 },

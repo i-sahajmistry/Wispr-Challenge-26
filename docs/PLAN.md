@@ -70,7 +70,7 @@ Rules that stay in force:
 
 **Seed data** for Gupta Kirana Store, Lucknow, tuned so the demo story happens on its own:
 - 57 products and 35 customers, with about 90 days of sales history (bills with item-level cost)
-- opening cash (drawer ₹8,000, bank ₹22,000 ninety days ago), and supplier terms:
+- opening cash (drawer ₹8,000, bank ₹36,000 ninety days ago), and supplier terms:
   - Sharma 7 days, Agarwal 15, FMCG 10, Snacks 7
   - Amul: pay on delivery
 - open payables, one of them due this week
@@ -160,16 +160,16 @@ A day-by-day projection for 7, 15 and 30 days, for drawer + bank.
 
 **Question:** given budget B, which purchases maximise expected profit, limit stockout risk, and keep enough cash for what is due?
 
-- **Choices:** for each product, buy 0, 1, 2, … packs, up to 1.5× the reorder quantity.
+- **Choices:** for each product, buy 0, 1, 2, … packs, up to enough for the week after delivery at the high end of demand. Bigger choices that add no value are dropped.
 - **Value of buying k packs:**
-  - margin × (expected sales with the extra stock − expected sales without it), using the demand distribution over the horizon
-  - plus a stockout penalty for essentials (lost customer goodwill)
-  - minus the holding cost of units not expected to sell within 30 days or before expiry
-- **Cost:** cash paid within the horizon. Supplier credit counts: goods on 15-day credit cost no cash this week, but create a payable on their due date.
+  - margin × (expected sales with the extra stock − expected sales without it), over the 7 days after delivery (shorter for milk and bread), using the demand distribution
+  - plus, for essentials, 20% of the price per extra unit sold (the customer's other shopping kept)
+  - minus waste (units left at expiry × cost), a quarter of the cost of units beyond 30 days of sales, and 2% for money tied up
+- **Cost:** the order's cost. Supplier credit is handled by the liquidity check: each supplier's share is paid on delivery + its credit days in the cash projection.
 - **Solve:** multiple-choice knapsack by dynamic programming on ₹10 steps.
   - Exact: about 50 products × ~10 choices × ≤10,000 budget steps, in milliseconds.
-- **Liquidity check:** run the cash engine with the chosen basket. If the lowest balance falls below the buffer, cut the budget by the gap and solve again (at most 5 rounds).
-- **Default budget** = cash available − dues and obligations within the horizon − buffer. The owner can type or say a different figure.
+- **Liquidity check:** run the cash engine with the chosen basket, until the last bill of the order is paid (up to 30 days). If the lowest balance falls below the buffer, cut the budget by the gap and solve again (at most 5 rounds), then fall back to the safe budget.
+- **Default budget** = the safe budget: the largest amount (₹500 steps) whose best basket keeps the lowest balance above the buffer. The owner can type or say a different figure.
 - **Output:**
   - chosen lines (quantity, cost, expected profit, stockout days avoided)
   - total spend and cash left
@@ -275,7 +275,7 @@ The pipeline is: speech → text (Sarvam) → LLM fills a flat intent JSON → s
 | 0 ✅ | **Voice entries finish.**<br>• Fix the two known parse issues: the LLM sometimes drops a second item; "100 diye, baaki udhaar" with items is read as plain udhaar.<br>• Add write cases to `assistant:check`.<br>• Browser-check the Confirm / Cancel card. | Sat |
 | 1 ✅ | **Ledger + profit.**<br>• Schema migration.<br>• Seed tuning (section 3).<br>• `books.ts` (period books, payables, cash position), `profit.ts`, `flows.ts`.<br>• `/profit` and the Home tiles.<br>• Reconciliation in `db:check`. | Sat |
 | 2 ✅ | **Forecasts.**<br>• `seasonality.ts` (weekday, salary week and festival effects learned from sales), `demand.ts`, `cashflow.ts`, `forecast.ts`.<br>• `/forecast` dashboard (7 / 15 / 30 days).<br>• Backtest in `engine:check`: ~37% closer than "same as last week". | Sat night – Sun AM |
-| 3 | **Optimizer.**<br>• `optimizer.ts` with the liquidity loop.<br>• `/plan`. | Sun |
+| 3 ✅ | **Optimizer.**<br>• `optimizer.ts` (exact knapsack, checked against brute force in `engine:check`), `plan.ts` with the safe budget and liquidity loop.<br>• `/plan`: budget chips, orders by supplier with delivery and payment dates, ideal vs your plan, what was left out and why. | Sun |
 | 4 | **Decisions + simulator.**<br>• `decisions.ts` briefing on Home.<br>• `simulate.ts` + `/simulate` + Recover. | Sun |
 | 5 | **Copilot.**<br>• The section 5 intents wired to the engines.<br>• New voice entries.<br>• Optional LLM explanations with the number check. | Sun night |
 | 6 | **Ship.**<br>• Demo run-through.<br>• Deploy (Vercel + Neon).<br>• README with no-key quick start.<br>• Video, deck. | Mon |
