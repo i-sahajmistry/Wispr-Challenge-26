@@ -308,3 +308,78 @@ export async function getBill(id: string) {
     items: items.map((i) => ({ name: i.name, unit: i.unit, quantity: n(i.quantity), unitPricePaise: n(i.unit_price_paise), totalPaise: n(i.total_paise) })),
   };
 }
+
+export type SupplierRow = { id: string; name: string; phone: string | null; creditDays: number; owedPaise: number; overduePaise: number; advancePaise: number; nextDueOn: string | null; lastAt: string | null };
+
+const OWED_SQL = sql`p.total_paise - p.paid_paise - coalesce((select sum(amount_paise) from supplier_payments x where x.purchase_id = p.id), 0)`;
+
+/** Every supplier with what the shop owes them, how much is overdue, and any advance paid. */
+export async function getSuppliers(now = new Date()): Promise<SupplierRow[]> {
+  const today = istDate(now);
+  const r = await rows<Record<string, string | null>>(sql`
+    select s.id, s.name, s.phone, s.credit_days,
+      (select coalesce(sum(owed), 0) from (select ${OWED_SQL} as owed from purchases p where p.supplier_id = s.id) o where owed > 0) as owed,
+      (select coalesce(sum(owed), 0) from (select ${OWED_SQL} as owed, p.due_on from purchases p where p.supplier_id = s.id) o where owed > 0 and due_on < ${today}::date) as overdue,
+      (select coalesce(sum(amount_paise), 0) from supplier_payments x where x.supplier_id = s.id and x.purchase_id is null) as advance,
+      (select min(due_on)::text from (select ${OWED_SQL} as owed, p.due_on from purchases p where p.supplier_id = s.id) o where owed > 0) as next_due,
+      greatest((select max(created_at) from purchases p where p.supplier_id = s.id), (select max(created_at) from supplier_payments x where x.supplier_id = s.id)) as last_at
+    from suppliers s order by s.name`);
+  return r.map((s) => ({
+    id: s.id!,
+    name: s.name!,
+    phone: s.phone,
+    creditDays: n(s.credit_days),
+    owedPaise: n(s.owed),
+    overduePaise: n(s.overdue),
+    advancePaise: n(s.advance),
+    nextDueOn: s.next_due,
+    lastAt: s.last_at ? new Date(s.last_at).toISOString() : null,
+  }));
+}
+
+export type SupplierEntry =
+  | { kind: "delivery"; id: string; at: string; totalPaise: number; paidNowPaise: number; owedPaise: number; dueOn: string | null; items: number; method: string }
+  | { kind: "payment"; id: string; at: string; amountPaise: number; method: string; advancePaise: number; note: string | null };
+
+/** One supplier's account: deliveries and payments, newest first. A payment split across bills shows once. */
+export async function getSupplierAccount(supplierId: string, now = new Date()) {
+  const [supplier] = await rows<Record<string, string | null>>(sql`select id, name, phone, credit_days from suppliers where id = ${supplierId}`);
+  if (!supplier) return null;
+  const [deliveries, payments] = await Promise.all([
+    rows<Record<string, string | null>>(sql`
+      select p.id, p.created_at, p.total_paise, p.paid_paise, p.method::text, p.due_on::text, ${OWED_SQL} as owed,
+             (select count(*) from purchase_items i where i.purchase_id = p.id) as items
+      from purchases p where p.supplier_id = ${supplierId}`),
+    rows<Record<string, string | null>>(sql`
+      select min(x.id::text) as id, x.created_at, x.method::text, sum(x.amount_paise) as amount,
+             sum(case when x.purchase_id is null then x.amount_paise else 0 end) as advance, max(x.note) as note
+      from supplier_payments x where x.supplier_id = ${supplierId}
+      group by x.created_at, x.method`),
+  ]);
+  const entries: SupplierEntry[] = [
+    ...deliveries.map((d) => ({
+      kind: "delivery" as const,
+      id: d.id!,
+      at: new Date(d.created_at!).toISOString(),
+      totalPaise: n(d.total_paise),
+      paidNowPaise: n(d.paid_paise),
+      owedPaise: Math.max(n(d.owed), 0),
+      dueOn: d.due_on,
+      items: n(d.items),
+      method: d.method ?? "cash",
+    })),
+    ...payments.map((p) => ({ kind: "payment" as const, id: p.id!, at: new Date(p.created_at!).toISOString(), amountPaise: n(p.amount), method: p.method ?? "upi", advancePaise: n(p.advance), note: p.note })),
+  ].sort((a, b) => b.at.localeCompare(a.at));
+  const today = istDate(now);
+  const open = entries.filter((e): e is Extract<SupplierEntry, { kind: "delivery" }> => e.kind === "delivery" && e.owedPaise > 0);
+  const advancePaise = payments.reduce((s, p) => s + n(p.advance), 0);
+  return {
+    supplier: { id: supplier.id!, name: supplier.name!, phone: supplier.phone, creditDays: n(supplier.credit_days) },
+    entries,
+    owedPaise: open.reduce((s, e) => s + e.owedPaise, 0),
+    overduePaise: open.filter((e) => (e.dueOn ?? today) < today).reduce((s, e) => s + e.owedPaise, 0),
+    nextDueOn: open.map((e) => e.dueOn).filter((d): d is string => !!d).sort()[0] ?? null,
+    advancePaise,
+    paidPaise: payments.reduce((s, p) => s + n(p.amount), 0) + deliveries.reduce((s, d) => s + n(d.paid_paise), 0),
+  };
+}

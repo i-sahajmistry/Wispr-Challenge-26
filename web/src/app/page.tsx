@@ -187,6 +187,9 @@ async function DuesCard() {
           </p>
         </>
       )}
+      <Link href="/suppliers" className="mt-3 flex min-h-12 items-center justify-center gap-2 rounded-xl border border-line text-base font-semibold hover:border-brand">
+        Suppliers ka hisaab · payment likho
+      </Link>
     </Card>
   );
 }

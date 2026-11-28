@@ -117,6 +117,27 @@ for (const [text, intent, fields] of changes) {
   check(ok, `change "${text}"`, `${got.intent} ${JSON.stringify(view)}`);
 }
 
+// Suppliers: the shop paying them, deliveries paid later, and taking an entry back.
+type SupplierFields = Partial<{ supplier: string | null; amount: number | null; method: string | null; days_ago: number | null; due_in_days: number | null; entry_kind: string | null }>;
+const supplierCases: [string, IntentName, SupplierFields][] = [
+  ["Sharma ko 5000 diye", "pay_supplier", { supplier: "Sharma Traders", amount: 5000, days_ago: null }],
+  ["kal Agarwal ko 2000 UPI se bheje", "pay_supplier", { supplier: "Agarwal Wholesale", amount: 2000, method: "upi", days_ago: 1 }],
+  ["3 din pehle Verma ko 1500 diye", "pay_supplier", { supplier: "Verma FMCG Distributors", amount: 1500, days_ago: 3 }],
+  ["Sharma ko 2000 advance diye", "pay_supplier", { supplier: "Sharma Traders", amount: 2000 }],
+  ["Agarwal se 20 kilo cheeni aayi, 15 din baad denge", "add_stock", { supplier: "Agarwal Wholesale", due_in_days: 15 }],
+  ["Sharma se 50 Parle-G aaye, agle hafte dunga", "add_stock", { due_in_days: 7 }],
+  ["Sharma se 50 Parle-G aaye, paise pehle hi de diye", "add_stock", { method: "cash", due_in_days: null }],
+  ["Sharma ka aakhri payment hatao", "undo_entry", { supplier: "Sharma Traders", entry_kind: "payment" }],
+  ["Agarwal se aaya pichla maal cancel karo", "undo_entry", { supplier: "Agarwal Wholesale", entry_kind: "delivery" }],
+  ["Sunita ne 200 rupaye diye", "record_payment", { supplier: null }],
+];
+for (const [text, intent, fields] of supplierCases) {
+  const got = parseTextWithRules(text, catalog);
+  const view = { supplier: got.supplier, amount: got.amount_rupees, method: got.payment_method, days_ago: got.days_ago, due_in_days: got.due_in_days, entry_kind: got.entry_kind };
+  const wrong = Object.entries(fields).filter(([k, v]) => JSON.stringify(view[k as keyof typeof view]) !== JSON.stringify(v));
+  check(got.intent === intent && !wrong.length, `supplier "${text}"`, `${got.intent} ${JSON.stringify(view)}`);
+}
+
 // "Haan" / "nahi" to a preview, without the LLM.
 const quick: [string, "confirm" | "cancel" | null][] = [
   ["haan", "confirm"], ["Haan, save karo", "confirm"], ["theek hai", "confirm"], ["ok", "confirm"], ["हाँ", "confirm"],
@@ -153,6 +174,7 @@ const repairs: [string, string, Intent, (i: Intent) => boolean][] = [
   ["drops a reorder level that wasn't said", "Parle-G ka alert badha do", llm({ intent: "update_product", items: [item("Parle-G", null)], min_stock: 20 }), (i) => i.min_stock === null],
   ["a customer buying is not a payment", "राहुल ने ₹70 का सामान खरीदा है।", llm({ intent: "record_payment", customer: "Rahul", amount_rupees: 70 }), (i) => i.intent === "record_sale" && i.payment_method === null],
   ["a payment stays a payment", "Deepak ne 200 rupaye diye", llm({ intent: "record_payment", customer: "Deepak", amount_rupees: 200 }), (i) => i.intent === "record_payment"],
+  ["paying a supplier is not udhaar", "Sharma ko 5000 diye", llm({ intent: "record_credit", customer: "Sharma", amount_rupees: 5000 }), (i) => i.intent === "pay_supplier" && i.supplier === "Sharma Traders"],
   ["fills items the LLM left empty", "2 ande toot gaye", llm({ intent: "adjust_stock", items: [], stock_change: "set" }), (i) => i.items.length === 1 && i.items[0].quantity === 2 && i.stock_change === "reduce"],
 ];
 for (const [label, text, intent, ok] of repairs) {

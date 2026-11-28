@@ -15,7 +15,9 @@ export async function openBills(ex: Executor, supplierId: string) {
     .select({
       id: purchases.id,
       dueOn: purchases.dueOn,
-      owed: sql<number>`${purchases.totalPaise} - ${purchases.paidPaise} - coalesce((select sum(${supplierPayments.amountPaise}) from ${supplierPayments} where ${supplierPayments.purchaseId} = ${purchases.id}), 0)`.mapWith(Number),
+      // Table names spelled out: inside a one-table select Drizzle writes bare column names, and a
+      // bare "id" in the subquery would mean the payment's id, so no payment would ever count.
+      owed: sql<number>`"purchases"."total_paise" - "purchases"."paid_paise" - coalesce((select sum(sp.amount_paise) from supplier_payments sp where sp.purchase_id = "purchases"."id"), 0)`.mapWith(Number),
     })
     .from(purchases)
     .where(eq(purchases.supplierId, supplierId))

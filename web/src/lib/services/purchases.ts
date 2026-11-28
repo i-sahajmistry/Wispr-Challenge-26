@@ -3,6 +3,7 @@ import { schema, type Executor } from "@/lib/db";
 import { lineTotalPaise, roundQty } from "@/lib/money";
 import { ServiceError, assertPositiveQty } from "@/lib/services/errors";
 import { moveStock } from "@/lib/services/inventory";
+import { applyAdvance } from "@/lib/services/suppliers";
 import { addDays, istDate } from "@/lib/time";
 
 const { purchases, purchaseItems, products, suppliers } = schema;
@@ -15,6 +16,8 @@ export type PurchaseInput = {
   paidPaise?: number;
   /** How the part paid now was paid. */
   method?: "cash" | "upi";
+  /** Days until the unpaid part is due, when the owner said ("10 din baad denge"); else the supplier's terms. */
+  dueInDays?: number;
   /** Save a new buying price on the product when the bill's price differs. */
   updateCost?: boolean;
   at?: Date;
@@ -42,7 +45,8 @@ export async function recordPurchase(ex: Executor, input: PurchaseInput) {
     });
     const totalPaise = lines.reduce((s, l) => s + l.totalPaise, 0);
     const paidPaise = Math.min(Math.max(input.paidPaise ?? (supplier.creditDays > 0 ? 0 : totalPaise), 0), totalPaise);
-    const dueOn = paidPaise < totalPaise ? addDays(istDate(input.at ?? new Date()), supplier.creditDays) : null;
+    const days = input.dueInDays != null && input.dueInDays >= 0 ? Math.round(input.dueInDays) : supplier.creditDays;
+    const dueOn = paidPaise < totalPaise ? addDays(istDate(input.at ?? new Date()), days) : null;
     const at = input.at ? { createdAt: input.at } : {};
     const [purchase] = await tx
       .insert(purchases)
@@ -58,6 +62,8 @@ export async function recordPurchase(ex: Executor, input: PurchaseInput) {
         await tx.update(products).set({ purchasePricePaise: l.unitCostPaise }).where(eq(products.id, l.product.id));
       }
     }
-    return { purchase, totalPaise, paidPaise, remainingStock: remaining };
+    // Money already paid ahead to this supplier covers the new bill first.
+    const advanceUsedPaise = paidPaise < totalPaise ? await applyAdvance(tx, supplier.id, purchase.id) : 0;
+    return { purchase, totalPaise, paidPaise, advanceUsedPaise, remainingStock: remaining };
   });
 }
