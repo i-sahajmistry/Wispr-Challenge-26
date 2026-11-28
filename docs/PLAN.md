@@ -77,7 +77,8 @@ Rules that stay in force:
 - obligations: rent ₹11,000 and salary ₹7,500 on the 1st, electricity ₹3,200 on the 6th (all paid from the bank)
 - owner withdraws ₹7,000 every Sunday night; a ₹18,000 second-hand deep freezer bought on 12 Oct
 - the drawer is deposited to the bank when it passes ₹25,000; neither account ever goes below zero
-- cooking oil overstocked at about 18 days of cover; a couple of slow movers
+- refined oil overstocked from a distributor scheme (7 extra cartons about 10 days ago: ~26 days of cover, ~₹5,000 locked); a couple of slow movers (kishmish)
+- milk and bread topped up every morning to about a day and a half of sales
 - milk, bread and eggs with shelf life
 - three customers overdue on udhaar
 - **Tuning targets:**
@@ -273,7 +274,7 @@ The pipeline is: speech → text (Sarvam) → LLM fills a flat intent JSON → s
 |---|---|---|
 | 0 ✅ | **Voice entries finish.**<br>• Fix the two known parse issues: the LLM sometimes drops a second item; "100 diye, baaki udhaar" with items is read as plain udhaar.<br>• Add write cases to `assistant:check`.<br>• Browser-check the Confirm / Cancel card. | Sat |
 | 1 ✅ | **Ledger + profit.**<br>• Schema migration.<br>• Seed tuning (section 3).<br>• `books.ts` (period books, payables, cash position), `profit.ts`, `flows.ts`.<br>• `/profit` and the Home tiles.<br>• Reconciliation in `db:check`. | Sat |
-| 2 | **Forecasts.**<br>• `demand.ts`, `cashflow.ts`.<br>• `/forecast` dashboard.<br>• Backtest in `engine:check`. | Sat night – Sun AM |
+| 2 ✅ | **Forecasts.**<br>• `seasonality.ts` (weekday, salary week and festival effects learned from sales), `demand.ts`, `cashflow.ts`, `forecast.ts`.<br>• `/forecast` dashboard (7 / 15 / 30 days).<br>• Backtest in `engine:check`: ~37% closer than "same as last week". | Sat night – Sun AM |
 | 3 | **Optimizer.**<br>• `optimizer.ts` with the liquidity loop.<br>• `/plan`. | Sun |
 | 4 | **Decisions + simulator.**<br>• `decisions.ts` briefing on Home.<br>• `simulate.ts` + `/simulate` + Recover. | Sun |
 | 5 | **Copilot.**<br>• The section 5 intents wired to the engines.<br>• New voice entries.<br>• Optional LLM explanations with the number check. | Sun night |

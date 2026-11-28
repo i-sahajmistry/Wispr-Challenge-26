@@ -206,7 +206,7 @@ function MoneyCard({ books }: { books: PeriodBooks }) {
   const k = money.byKind;
   return (
     <Card>
-      <CardHeader icon={<WalletIcon size={24} className="text-sky-700" />} title="Paisa (Money)" />
+      <CardHeader icon={<WalletIcon size={24} className="text-sky-700" />} title="Paisa (Money)" href="/suppliers" linkLabel="Suppliers" />
       <dl className="divide-y divide-line">
         <Row label="Cash sales" value={money.byAccount.cash.sales} tone="green" />
         <Row label="UPI sales" value={money.byAccount.bank.sales} tone="green" />

@@ -22,6 +22,14 @@ export function verifyEntry(intent: Intent, text: string, userText: string, cata
   const rules = parseTextWithRules(text, catalog);
   const t = normalize(text.replace(/(\d)\.(\d)/g, "$1point$2"));
 
+  // "Sharma ko 5000 diye" with Sharma a supplier: the shop paid them, whatever the LLM called it.
+  let { supplier, days_ago } = intent;
+  if ((name === "record_credit" || name === "record_payment" || name === "record_sale") && !intent.items.length && rules.intent === "pay_supplier") {
+    name = "pay_supplier";
+    supplier = rules.supplier;
+    days_ago = days_ago ?? rules.days_ago;
+  }
+
   // "Rahul ne 70 ka saamaan kharida" is Rahul buying, not paying back.
   if (name === "record_payment" && customerBought(t)) {
     name = "record_sale";
@@ -77,9 +85,9 @@ export function verifyEntry(intent: Intent, text: string, userText: string, cata
   }
 
   // The payment way said in this message wins ("haan, par UPI se tha" while a preview is open).
-  if (name === "record_sale" || name === "record_payment" || name === "add_stock") {
+  if (name === "record_sale" || name === "record_payment" || name === "add_stock" || name === "pay_supplier") {
     const said = /\b(upi|gpay|phonepe|paytm|online)\b/.test(t) ? "upi" : /\b(udhaa?r|udhar|khaate|khate|credit)\b/.test(t) ? "credit" : /\b(cash|nakad|naqad)\b/.test(t) ? "cash" : null;
-    if (said && !(name === "record_payment" && said === "credit")) payment_method = said;
+    if (said && !((name === "record_payment" || name === "pay_supplier") && said === "credit")) payment_method = said;
   }
 
   // A sale on udhaar where part was paid now: "100 diye, baaki Mohan ke khaate mein".
@@ -91,5 +99,5 @@ export function verifyEntry(intent: Intent, text: string, userText: string, cata
     }
   }
 
-  return { ...intent, intent: name, items, paid_rupees: paid, stock_change, payment_method, min_stock };
+  return { ...intent, intent: name, items, paid_rupees: paid, stock_change, payment_method, min_stock, supplier, days_ago };
 }

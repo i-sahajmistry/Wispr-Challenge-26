@@ -29,6 +29,7 @@ export const INTENTS = [
   "update_product",
   "remove_product",
   "undo_entry",
+  "pay_supplier",
   // Predictions (Stage 4)
   "forecast_revenue",
   "stock_runout",
@@ -90,7 +91,11 @@ export const IntentSchema = z.object({
   /** update_product: the new reorder level ("10 se kam ho to batana"). */
   min_stock: z.number().nullable(),
   /** undo_entry: which kind of entry to take back, if said. */
-  entry_kind: z.enum(["sale", "credit", "payment"]).nullable(),
+  entry_kind: z.enum(["sale", "credit", "payment", "delivery"]).nullable(),
+  /** pay_supplier: paid this many days ago ("kal" 1, "parson" 2, "3 din pehle" 3); null = today. */
+  days_ago: z.number().nullable(),
+  /** add_stock: the bill is to be paid in this many days ("10 din baad denge" 10, "agle hafte" 7); null if not said. */
+  due_in_days: z.number().nullable(),
 });
 export type Intent = z.infer<typeof IntentSchema>;
 
@@ -116,7 +121,11 @@ Intents:
 - record_payment: a customer paid back udhaar. "Deepak ne 200 rupaye diye", "Sunita ne udhaar chuka diya"
   A customer BUYING goods is never record_payment: "Rahul ne 70 ka saamaan kharida/liya" is record_sale with customer "Rahul",
   amount_rupees 70 and no items (with udhaar said, "Rahul ne 70 ka udhaar liya", it is record_credit).
-- add_stock: goods came in from a supplier. "20 kilo cheeni aayi", "Sharma se 50 Parle-G aaye"
+- add_stock: goods came in from a supplier. "20 kilo cheeni aayi", "Sharma se 50 Parle-G aaye",
+  "Agarwal se 10 kilo atta aaya, 15 din baad denge" (due_in_days 15), "Amul ka doodh aaya, paise pehle hi de diye" (payment_method cash, or upi if said)
+- pay_supplier: the SHOP paid a supplier or company. "Sharma ko 5000 diye", "Agarwal ko 2000 advance UPI se bheje",
+  "Amul ka 3000 payment kar diya", "kal Sharma ko 4000 diye" (days_ago 1), "3 din pehle Verma ko 1500 diye" (days_ago 3).
+  Fill supplier with the name. Not record_payment: that is a customer paying the shop ("X ne diye").
 - adjust_stock: correct stock (damaged, counted). "2 ande toot gaye", "Maggi asal mein 10 hai"
 - add_customer / add_product: create a new customer or product.
 - update_product: change a product's details. "Maggi ka rate 15 kar do", "Tata Salt ab 22 ka hai", "cheeni ka khareed daam 42 karo",
@@ -124,7 +133,8 @@ Intents:
 - remove_product: take a product off the stock list for good. "Kala namak stock se hata do", "Pepsi ab nahi bechenge".
   While an entry preview is waiting, "tel hata do" changes that entry: it is NOT remove_product.
 - undo_entry: take back a sale, udhaar or payment already saved. "Pichli entry cancel karo", "Galat entry ho gayi, hata do",
-  "Sunita ka aakhri udhaar hatao", "Mohan ka last payment galat tha". Fill customer if said, and entry_kind if said.
+  "Sunita ka aakhri udhaar hatao", "Mohan ka last payment galat tha", "Sharma ka aakhri payment hatao", "Agarwal se aaya pichla maal cancel karo".
+  Fill customer or supplier if said, and entry_kind if said.
 - forecast_revenue: future sales. "Is mahine kitni sale hogi?", "Agle hafte ka andaaza"
 - stock_runout: when a product will run out. "Cheeni kab khatam hogi?"
 - restock_suggestions: what to order. "Kya mangwana hai?", "Sharma ko kya order karun?"
@@ -152,7 +162,8 @@ Fields:
 - stock_change: adjust_stock only.
 - update_product: put the product in items (one item) with price_rupees = new selling price and cost_rupees = new buying price,
   only those said. min_stock: the new reorder level if said. new_name: the new name if renamed. All other intents: these null.
-- entry_kind (undo_entry only): "sale" (a bill), "credit" (udhaar), "payment" (money received), or null if not said.`;
+- entry_kind (undo_entry only): "sale" (a bill), "credit" (udhaar), "payment" (money received or paid), "delivery" (goods from a supplier), or null.
+- days_ago (pay_supplier only) and due_in_days (add_stock only): as described above; null when not said.`;
 }
 
 /** Ask the LLM what the latest message means, with a few earlier messages for context. */
@@ -230,6 +241,30 @@ export function numbersIn(text: string): number[] {
 
 export type Mention = { name: string; key: string };
 
+const TIME_WORDS = new Set(["din", "dino", "days", "day", "hafte", "hafta", "week", "mahine", "mahina", "month"]);
+const SUPPLIER_PAID = ["diye", "diya", "de diye", "de diya", "bheje", "bheja", "bhej diye", "payment", "chukaya", "chuka diya", "bhar diya", "jama kiya", "paid", "transfer"];
+
+/** "kal" 1, "parson" 2, "3 din pehle" 3, "pichhle hafte" 7: when a payment was made. */
+function daysAgo(t: string, tokens: string[]): number | null {
+  const i = tokens.findIndex((w, n) => (w === "din" || w === "dino" || w === "days") && ["pehle", "pahle", "ago", "purana"].includes(tokens[n + 1] ?? ""));
+  if (i > 0) return numberOf(tokens[i - 1]);
+  if (any(t, ["pichhle hafte", "pichle hafte", "last week"])) return 7;
+  if (any(t, ["parson", "parso"])) return 2;
+  if (any(t, ["kal", "yesterday"])) return 1;
+  return null;
+}
+
+/** "15 din baad denge" 15, "agle hafte" 7: when a delivery's bill is to be paid. */
+function dueInDays(t: string, tokens: string[]): number | null {
+  const i = tokens.findIndex((w, n) => (w === "din" || w === "dino" || w === "days") && ["baad", "bad", "mein", "me", "later"].includes(tokens[n + 1] ?? ""));
+  if (i > 0) return numberOf(tokens[i - 1]);
+  const h = tokens.findIndex((w, n) => (w === "hafte" || w === "hafta" || w === "week") && ["baad", "bad", "mein", "me"].includes(tokens[n + 1] ?? ""));
+  if (h > 0) return (numberOf(tokens[h - 1]) ?? 1) * 7;
+  if (any(t, ["agle hafte", "next week"])) return 7;
+  if (any(t, ["agle mahine", "next month"])) return 30;
+  return null;
+}
+
 /** "Rahul ne 70 ka saamaan kharida" (also from Devanagari: "khareedaa"): a customer buying, not paying. */
 const BOUGHT = /\b(kh(a|aa)?r(i|ee)d(a|aa|e|i|ee)|saa?maa?n|saman|bought|purchased)\b/;
 const PAID_BACK = /\b(diy(a|aa|e)|d(i|ee)ye|de diye|chuka\w*|waa?pas|vaa?pas|jama|mil(a|aa|e|ee)|paid|payment|lauta\w*)\b/;
@@ -250,11 +285,20 @@ const SET_WORDS = ["kar do", "kardo", "karo", "kar dijiye", "badlo", "badal do",
  * Changes to what's already recorded: a product's price or reorder level, removing a product,
  * or taking back a saved entry. Null when the message isn't one of these.
  */
-function changeOfRecord(t: string, tokens: string[], products: Mention[], items: Item[], customer: string | null, knownCustomer: string | null): Partial<Intent> | null {
+function changeOfRecord(t: string, tokens: string[], products: Mention[], items: Item[], customer: string | null, knownName: string | null): Partial<Intent> | null {
+  const knownCustomer = knownName;
   const takeBack = any(t, TAKE_BACK);
   // Taking back an entry: "pichli entry cancel karo", "Sunita ka aakhri udhaar hatao".
   if (any(t, ["undo", "pichli entry", "pichhli entry", "last entry", "aakhri entry", "akhri entry", "galat entry"]) || (takeBack && (knownCustomer ? any(t, [...LAST_ENTRY, "udhaar", "udhar", "payment", "bill", "jama"]) : !products.length && any(t, LAST_ENTRY)))) {
-    const entry_kind = any(t, ["payment", "jama", "diye", "diya", "paise mile"]) ? "payment" : any(t, ["udhaar", "udhar", "khaate", "khate"]) ? "credit" : any(t, ["bill", "sale", "bikri"]) ? "sale" : null;
+    const entry_kind = any(t, ["payment", "jama", "diye", "diya", "paise mile"])
+      ? "payment"
+      : any(t, ["udhaar", "udhar", "khaate", "khate"])
+        ? "credit"
+        : any(t, ["maal", "delivery", "aaya", "aayi", "stock aaya"])
+          ? "delivery"
+          : any(t, ["bill", "sale", "bikri"])
+            ? "sale"
+            : null;
     return { intent: "undo_entry", entry_kind, customer, items: [], amount_rupees: null };
   }
   if (products.length !== 1 || knownCustomer) return null;
@@ -283,7 +327,7 @@ export function parseWithRules(text: string, found: { products: Mention[]; custo
   const prepared = text.replace(/(\d),(?=\d{3}\b)/g, "$1").replace(/(\d)\.(\d)/g, "$1point$2").replace(/₹\s*/g, " rs ");
   const t = normalize(prepared);
   const tokens = t.split(" ");
-  const english = !/[ऀ-ॿ]/.test(text) && !any(t, ["hai", "ka", "ki", "ke", "kitna", "kitni", "kya", "aaj", "kal", "batao", "dikhao", "diya", "diye", "becha", "aaya", "aayi", "se", "ek", "do", "aur", "mein", "ko", "ne", "udhaar", "udhar", "baaki", "nahi", "haan"]);
+  const english = !/[ऀ-ॿ]/.test(text) && !any(t, ["hai", "ka", "ki", "ke", "kitna", "kitni", "kya", "aaj", "kal", "batao", "dikhao", "diya", "diye", "becha", "aaya", "aayi", "se", "ek", "do", "aur", "mein", "ko", "ne", "udhaar", "udhar", "baaki", "nahi", "haan", "karo", "hatao", "pichli", "pichla", "aakhri", "dena", "denge", "dunga", "maal"]);
   // Periods in the order they were said. "Pichhle hafte" is taken out before looking for a plain
   // "hafte", so it isn't also read as "this week".
   let rest = ` ${t} `;
@@ -331,7 +375,7 @@ export function parseWithRules(text: string, found: { products: Mention[]; custo
     intent: "unsupported", language: english ? "english" : "hinglish", products: found.products.map((m) => m.name), customer: found.customer,
     period: periods[0] ?? null, date: null, compare_to: periods[1] ?? null,
     items: [], amount_rupees: null, paid_rupees: null, payment_method: null, supplier: null, phone: null, stock_change: null,
-    new_name: null, min_stock: null, entry_kind: null,
+    new_name: null, min_stock: null, entry_kind: null, days_ago: null, due_in_days: null,
   };
   const entry = { items, amount_rupees: amounts[0] ?? null, payment_method, customer, supplier: found.supplier, phone: t.match(/\b[6-9]\d{9}\b/)?.[0] ?? null };
 
@@ -343,15 +387,24 @@ export function parseWithRules(text: string, found: { products: Mention[]; custo
 
   if (any(t, ["kab khatam", "run out", "khatam hoga", "khatam hogi"])) return { ...base, intent: "stock_runout" };
   if (any(t, ["mangwana", "mangwaun", "order karun", "order karna", "kya order", "what to order", "reorder"])) return { ...base, intent: "restock_suggestions" };
-  if (any(t, ["hogi", "hoga", "andaaza", "andaza", "forecast", "predict", "will be", "next week", "agle"])) return { ...base, intent: "forecast_revenue" };
+  if (any(t, ["hogi", "hoga", "andaaza", "andaza", "forecast", "predict", "will be", "next week", "agle"]) && !(items.length && came)) return { ...base, intent: "forecast_revenue" };
   if (!question) {
-    const change = changeOfRecord(t, tokens, found.products, items, customer, found.customer);
+    const change = changeOfRecord(t, tokens, found.products, items, customer, found.customer ?? found.supplier);
     if (change) return { ...base, ...entry, ...change };
+    // The shop paying a supplier: "Sharma ko 5000 diye", "kal Agarwal ko 2000 UPI se bheje".
+    if (found.supplier && !items.length && amounts.length && any(t, SUPPLIER_PAID) && !hasPhrase(t, "ne")) {
+      // The money, not "3" of "3 din pehle".
+      const money = tokens.map((w, i) => (TIME_WORDS.has(tokens[i + 1] ?? "") ? null : numberOf(w))).filter((n): n is number => n != null && n >= 1);
+      return { ...base, ...entry, intent: "pay_supplier", customer: null, amount_rupees: money.length ? Math.max(...money) : entry.amount_rupees, days_ago: daysAgo(t, tokens) };
+    }
     if (any(t, ["naya customer", "new customer", "customer jodo", "customer add", "add customer", "customer banao"])) return { ...base, ...entry, intent: "add_customer" };
     if (any(t, ["naya product", "naya saamaan", "naya saman", "new product", "product jodo", "add product"])) return { ...base, ...entry, intent: "add_product" };
     if (items.length && any(t, ["toot", "tut", "toota", "tute", "toot gaye", "kharab", "damage", "damaged", "expire", "phat", "gir"])) return { ...base, ...entry, intent: "adjust_stock", stock_change: "reduce" };
     if (items.length && any(t, ["asal mein", "asal me", "actually", "gin", "ginti", "count"])) return { ...base, ...entry, intent: "adjust_stock", stock_change: "set" };
-    if (items.length && came && !sold) return { ...base, ...entry, intent: "add_stock" };
+    if (items.length && came && !sold) {
+      const paidBefore = any(t, ["pehle hi de diye", "pehle hi de diya", "already paid", "paise de diye", "pura de diya", "poora de diya", "payment kar diya"]);
+      return { ...base, ...entry, intent: "add_stock", due_in_days: dueInDays(t, tokens), payment_method: entry.payment_method ?? (paidBefore ? "cash" : null) };
+    }
     if (items.length && (sold || payment_method)) return { ...base, ...entry, intent: "record_sale" };
     if (!items.length && customer && amounts.length && !udhar && customerBought(t)) return { ...base, ...entry, intent: "record_sale" };
     if (!items.length && customer && hasPhrase(t, "ne") && paid && !any(t, ["udhaar liya", "udhar liya", "saamaan liya"])) return { ...base, ...entry, intent: "record_payment" };
