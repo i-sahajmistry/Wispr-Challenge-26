@@ -3,6 +3,7 @@
 import { parseTextWithRules, quickAnswer, wasSaid, type Intent, type IntentName, type Item } from "../src/lib/assistant/intent";
 import { customerEntry, productEntry, resolve, supplierEntry, type Catalog } from "../src/lib/assistant/resolve";
 import { verifyEntry } from "../src/lib/assistant/verify";
+import { saySizes } from "../src/lib/speech/hinglish";
 import { CUSTOMERS, PRODUCTS, SUPPLIERS } from "../src/lib/db/seed-data";
 
 const catalog: Catalog = {
@@ -80,6 +81,9 @@ const entries: [string, IntentName, EntryFields][] = [
   ["2 ande toot gaye", "adjust_stock", { items: [["Eggs", 2]], stock_change: "reduce" }],
   ["Naya customer Kavita", "add_customer", {}],
   ["Mohan Singh ko 300 ka udhaar diya", "record_credit", { items: [], customer: "Mohan Singh", amount_rupees: 300 }],
+  ["Rahul ne 70 ka saamaan kharida", "record_sale", { items: [], customer: "Rahul Kashyap", amount_rupees: 70 }],
+  ["राहुल ने ₹70 का सामान खरीदा है।", "record_sale", { items: [], customer: "Rahul Kashyap", amount_rupees: 70 }],
+  ["राहुल ने ₹70 का उधार लिया है।", "record_credit", { customer: "Rahul Kashyap", amount_rupees: 70 }],
 ];
 for (const [text, intent, fields] of entries) {
   const got = parseTextWithRules(text, catalog);
@@ -147,12 +151,24 @@ const repairs: [string, string, Intent, (i: Intent) => boolean][] = [
   ["keeps a new price that was said", "Maggi ka rate 15 kar do", llm({ intent: "update_product", items: [item("Maggi", null, { price_rupees: 15 })] }), (i) => i.items[0].price_rupees === 15],
   ["names the product the LLM left out", "Surf Excel stock se hata do", llm({ intent: "remove_product", items: [], products: ["Surf Excel"] }), (i) => i.items.length === 1],
   ["drops a reorder level that wasn't said", "Parle-G ka alert badha do", llm({ intent: "update_product", items: [item("Parle-G", null)], min_stock: 20 }), (i) => i.min_stock === null],
+  ["a customer buying is not a payment", "राहुल ने ₹70 का सामान खरीदा है।", llm({ intent: "record_payment", customer: "Rahul", amount_rupees: 70 }), (i) => i.intent === "record_sale" && i.payment_method === null],
+  ["a payment stays a payment", "Deepak ne 200 rupaye diye", llm({ intent: "record_payment", customer: "Deepak", amount_rupees: 200 }), (i) => i.intent === "record_payment"],
   ["fills items the LLM left empty", "2 ande toot gaye", llm({ intent: "adjust_stock", items: [], stock_change: "set" }), (i) => i.items.length === 1 && i.items[0].quantity === 2 && i.stock_change === "reduce"],
 ];
 for (const [label, text, intent, ok] of repairs) {
   const got = verifyEntry(intent, text, text, catalog);
   check(ok(got), `verify: ${label}`, JSON.stringify({ intent: got.intent, items: got.items.map((i) => [i.name, i.quantity, i.price_rupees]), paid: got.paid_rupees, pm: got.payment_method, sc: got.stock_change }));
 }
+
+// Pack sizes read as words by the voice, not letters ("70g" was heard as "7 0 ghi").
+const sizes: [string, boolean, string][] = [
+  ["Maggi Masala Noodles 70g: 30 packet bacha hai.", true, "Maggi Masala Noodles 70 ग्राम: 30 packet bacha hai."],
+  ["Amul Taaza Milk 500ml", true, "Amul Taaza Milk 500 मिलीलीटर"],
+  ["Fortune Mustard Oil 1L, Surf Excel 1kg", true, "Fortune Mustard Oil 1 लीटर, Surf Excel 1 किलो"],
+  ["Maggi Masala Noodles 70g", false, "Maggi Masala Noodles 70 grams"],
+  ["2 kilo chawal, Parle-G, ₹70", true, "2 kilo chawal, Parle-G, ₹70"],
+];
+for (const [text, hindi, expected] of sizes) check(saySizes(text, hindi) === expected, `voice "${text}"`, saySizes(text, hindi));
 
 console.log(failed ? `\n${failed} failed` : "\nAll passed");
 process.exit(failed ? 1 : 0);

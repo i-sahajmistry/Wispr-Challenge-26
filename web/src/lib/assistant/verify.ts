@@ -1,4 +1,4 @@
-import { numbersIn, parseTextWithRules, wasSaid, type Intent } from "./intent";
+import { customerBought, numbersIn, parseTextWithRules, wasSaid, type Intent } from "./intent";
 import { resolve, type Catalog } from "./resolve";
 import { normalize } from "./text";
 
@@ -21,6 +21,12 @@ export function verifyEntry(intent: Intent, text: string, userText: string, cata
   let paid = keep(intent.paid_rupees);
   const rules = parseTextWithRules(text, catalog);
   const t = normalize(text.replace(/(\d)\.(\d)/g, "$1point$2"));
+
+  // "Rahul ne 70 ka saamaan kharida" is Rahul buying, not paying back.
+  if (name === "record_payment" && customerBought(t)) {
+    name = "record_sale";
+    payment_method = /\b(udhaa?r|udhar|khaate|khate|credit)\b/.test(t) ? "credit" : null;
+  }
 
   // Items on udhaar are a sale, not a plain udhaar amount.
   if (name === "record_credit" && items.length) {

@@ -114,6 +114,8 @@ Intents:
 - record_sale: items were sold. "2 kilo chawal aur ek Maggi becha", "Sunita ko 2 Parle-G udhaar diye" (items on credit is still record_sale; with part paid now: payment_method "credit" and paid_rupees, e.g. "2 kilo cheeni, 50 diye baaki udhaar")
 - record_credit: udhaar for an amount, without naming items. "Ramesh ke khaate mein 300 likh do", "Sunita ko 500 ka saamaan udhaar diya"
 - record_payment: a customer paid back udhaar. "Deepak ne 200 rupaye diye", "Sunita ne udhaar chuka diya"
+  A customer BUYING goods is never record_payment: "Rahul ne 70 ka saamaan kharida/liya" is record_sale with customer "Rahul",
+  amount_rupees 70 and no items (with udhaar said, "Rahul ne 70 ka udhaar liya", it is record_credit).
 - add_stock: goods came in from a supplier. "20 kilo cheeni aayi", "Sharma se 50 Parle-G aaye"
 - adjust_stock: correct stock (damaged, counted). "2 ande toot gaye", "Maggi asal mein 10 hai"
 - add_customer / add_product: create a new customer or product.
@@ -227,6 +229,13 @@ export function numbersIn(text: string): number[] {
 }
 
 export type Mention = { name: string; key: string };
+
+/** "Rahul ne 70 ka saamaan kharida" (also from Devanagari: "khareedaa"): a customer buying, not paying. */
+const BOUGHT = /\b(kh(a|aa)?r(i|ee)d(a|aa|e|i|ee)|saa?maa?n|saman|bought|purchased)\b/;
+const PAID_BACK = /\b(diy(a|aa|e)|d(i|ee)ye|de diye|chuka\w*|waa?pas|vaa?pas|jama|mil(a|aa|e|ee)|paid|payment|lauta\w*)\b/;
+export function customerBought(t: string): boolean {
+  return BOUGHT.test(t) && !PAID_BACK.test(t);
+}
 
 const TAKE_BACK = ["hata do", "hatao", "hata", "hata dijiye", "cancel", "cancel karo", "delete", "remove", "mita do", "mitao", "nikal do", "nikalo", "undo", "wapas lo"];
 const LAST_ENTRY = ["entry", "pichli", "pichhli", "pichla", "pichhla", "aakhri", "akhri", "last", "galat", "abhi wali", "abhi wala"];
@@ -344,6 +353,7 @@ export function parseWithRules(text: string, found: { products: Mention[]; custo
     if (items.length && any(t, ["asal mein", "asal me", "actually", "gin", "ginti", "count"])) return { ...base, ...entry, intent: "adjust_stock", stock_change: "set" };
     if (items.length && came && !sold) return { ...base, ...entry, intent: "add_stock" };
     if (items.length && (sold || payment_method)) return { ...base, ...entry, intent: "record_sale" };
+    if (!items.length && customer && amounts.length && !udhar && customerBought(t)) return { ...base, ...entry, intent: "record_sale" };
     if (!items.length && customer && hasPhrase(t, "ne") && paid && !any(t, ["udhaar liya", "udhar liya", "saamaan liya"])) return { ...base, ...entry, intent: "record_payment" };
     if (!items.length && customer && amounts.length && (udhar || sold)) return { ...base, ...entry, intent: "record_credit" };
   }

@@ -1,6 +1,7 @@
 "use client";
 
 import type { VoiceSettings } from "@/components/voiceSettings";
+import { saySizes } from "@/lib/speech/hinglish";
 
 /** Finds an installed voice for the language (e.g. "hi-IN"), falling back to any voice in that language family. */
 function pickVoice(lang: string): SpeechSynthesisVoice | null {
@@ -62,7 +63,7 @@ function speakWithBrowser(text: string, lang: string, pace: number, onEnd?: () =
   }
   const synth = window.speechSynthesis;
   synth.cancel();
-  const utterance = new SpeechSynthesisUtterance(text.replace(/₹\s?/g, "Rs "));
+  const utterance = new SpeechSynthesisUtterance(saySizes(text, lang.startsWith("hi")).replace(/₹\s?/g, "Rs "));
   utterance.lang = lang;
   const voice = pickVoice(lang);
   if (voice) utterance.voice = voice;

@@ -125,7 +125,24 @@ function pickCustomer(said: string | null, catalog: Catalog, lang: Lang, text: s
 async function draftSale(intent: Intent, catalog: Catalog, text: string): Promise<Draft> {
   const lang = intent.language;
   if (!intent.items.length) {
-    if (intent.amount_rupees && intent.customer) return draftCredit(intent, catalog, text);
+    if (intent.amount_rupees && intent.customer) {
+      if ((intent.payment_method ?? saidMethod(text)) === "credit") return draftCredit(intent, catalog, text);
+      // "Rahul ne 70 ka saamaan liya": paid or on udhaar? A paid sale needs its items, so stock goes down too.
+      const c = pickCustomer(intent.customer, catalog, lang, text);
+      if (c.kind === "ask") return { reply: c.reply };
+      const name = c.kind === "none" ? intent.customer : c.name;
+      const amount = intent.amount_rupees;
+      return {
+        reply: {
+          reply: pick(
+            lang,
+            `${name} ne ${rs(paise(amount))} ka saamaan liya. Udhaar likhun? Agar paise mil gaye the to saamaan ka naam boliye, jaise "${name} ko 2 Maggi bechi", taaki stock bhi kam ho.`,
+            `${name} bought ${rs(paise(amount))} of goods. Shall I write it as udhaar? If they paid, tell me the items, like "sold 2 Maggi to ${name}", so the stock goes down too.`,
+          ),
+          options: [{ label: pick(lang, "Udhaar likho", "Write as udhaar"), say: pick(lang, `${name} ke khaate mein ${amount} rupaye udhaar likh do`, `Write ${amount} rupees of udhaar for ${name}`) }],
+        },
+      };
+    }
     return { reply: { reply: pick(lang, "Kya becha? Saamaan aur matra boliye, jaise: 2 kilo chawal aur ek Maggi.", "What was sold? Say the items and quantities, like: 2 kg rice and one Maggi.") } };
   }
   // "20 ka chawal": one item with no quantity and a single amount said → that amount buys it.
@@ -261,7 +278,9 @@ async function draftPayment(intent: Intent, catalog: Catalog, text: string): Pro
   const after = balance - amountPaise;
   const action: Action = { type: "payment", lang, customerId: m.entry.id, customerName: name, amountPaise, method, allowAdvance: advance };
   const how = method === "upi" ? "UPI" : "cash";
-  const reply = advance
+  const reply = advance && balance <= 0
+    ? pick(lang, `${name} ka koi udhaar baaki nahi hai. ${inr(amountPaise)} lene par poora advance jama hoga. Agar unhone saamaan liya tha to "${name} ko … becha" boliye. ${SAVE_Q(lang)}`, `${name} owes nothing, so ${inr(amountPaise)} would be held as advance. If they bought goods, say "sold … to ${name}" instead. ${SAVE_Q(lang)}`)
+    : advance
     ? pick(lang, `${name} ka sirf ${inr(Math.max(balance, 0))} udhaar baaki hai. ${inr(amountPaise)} lene par ${inr(-after)} advance jama ho jayega. ${SAVE_Q(lang)}`, `${name} owes only ${inr(Math.max(balance, 0))}. Taking ${inr(amountPaise)} leaves ${inr(-after)} as advance. ${SAVE_Q(lang)}`)
     : pick(lang, `${name} se ${inr(amountPaise)} ${how} mile. Baaki udhaar ${inr(balance)} se ${inr(after)} ho jayega. ${SAVE_Q(lang)}`, `${inr(amountPaise)} received from ${name} by ${how}. Their udhaar goes from ${inr(balance)} to ${inr(after)}. ${SAVE_Q(lang)}`);
   return {
