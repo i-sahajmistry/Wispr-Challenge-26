@@ -126,7 +126,7 @@ async function Kpis() {
         note={`on sales of ${formatRs(books.pnl.revenuePaise)}`}
       />
       <StatCard
-        href="/profit"
+        href="/forecast"
         tone="blue"
         icon={<WalletIcon size={30} />}
         label="Cash available"
@@ -162,7 +162,7 @@ async function DuesCard() {
   const short = cash.duePaise > cash.availablePaise;
   return (
     <Card>
-      <CardHeader icon={<ReceiptIcon size={24} className="text-warn-mark" />} title="Due in the next 7 days" href="/profit" linkLabel="Profit & cash" />
+      <CardHeader icon={<ReceiptIcon size={24} className="text-warn-mark" />} title="Due in the next 7 days" href="/forecast" linkLabel="Forecast" />
       {cash.dues.length === 0 ? (
         <p className="py-6 text-center text-muted">Is hafte koi payment nahi. 👍</p>
       ) : (

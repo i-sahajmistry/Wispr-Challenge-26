@@ -30,7 +30,7 @@ export function StatCard(props: { icon: React.ReactNode; label: string; value: s
       <span className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl ${TONES[props.tone ?? "green"]}`}>{props.icon}</span>
       <div className="min-w-0">
         <p className="text-base font-medium text-muted">{props.label}</p>
-        <p className="num text-[30px] font-bold leading-tight">{props.value}</p>
+        <p className="num whitespace-nowrap text-[30px] font-bold leading-tight">{props.value}</p>
         {props.note && <div className="mt-1 text-base text-muted">{props.note}</div>}
       </div>
     </div>
