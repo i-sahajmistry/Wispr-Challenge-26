@@ -1,10 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { SearchIcon } from "@/components/ui/icons";
+import { PencilIcon, PlusIcon, SearchIcon } from "@/components/ui/icons";
 import { Badge, Card, EmptyState } from "@/components/ui/kit";
 import { formatINR, formatQty } from "@/lib/format";
 import type { InventoryItem } from "@/lib/queries";
+import ProductDialog from "./ProductDialog";
 
 type Filter = "all" | "low";
 
@@ -19,6 +20,8 @@ export default function InventoryList({ items, initialFilter }: { items: Invento
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>(initialFilter);
   const [category, setCategory] = useState("All");
+  const [editing, setEditing] = useState<InventoryItem | "new" | null>(null);
+  const [flash, setFlash] = useState("");
 
   const categories = useMemo(() => ["All", ...Array.from(new Set(items.map((p) => p.category)))], [items]);
   const lowCount = items.filter((p) => p.quantity < p.minStock).length;
@@ -32,9 +35,51 @@ export default function InventoryList({ items, initialFilter }: { items: Invento
       .sort((a, b) => (filter === "low" ? a.quantity / (a.minStock || 1) - b.quantity / (b.minStock || 1) : 0));
   }, [items, query, filter, category]);
 
+  const editButton = (p: InventoryItem) => (
+    <button
+      type="button"
+      onClick={() => setEditing(p)}
+      aria-label={`Edit ${p.name}`}
+      className="flex min-h-12 items-center gap-2 rounded-xl border border-line bg-card px-4 text-base font-semibold hover:border-brand"
+    >
+      <PencilIcon size={20} />
+      Edit
+    </button>
+  );
+
   return (
     <Card>
+      {editing && (
+        <ProductDialog
+          product={editing === "new" ? null : editing}
+          categories={categories.filter((c) => c !== "All")}
+          onClose={() => setEditing(null)}
+          onDone={(message) => {
+            setEditing(null);
+            setFlash(message);
+          }}
+        />
+      )}
       <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-base text-muted">Bolkar ya type karke: naya product, daam, stock ya hatana.</p>
+          <button
+            type="button"
+            onClick={() => {
+              setFlash("");
+              setEditing("new");
+            }}
+            className="flex min-h-12 items-center gap-2 rounded-xl bg-brand px-5 text-base font-bold text-white hover:bg-brand-dark"
+          >
+            <PlusIcon size={22} />
+            Add product
+          </button>
+        </div>
+        {flash && (
+          <p role="status" className="rounded-xl bg-brand-soft p-3 text-base font-semibold text-brand-dark">
+            ✓ {flash}
+          </p>
+        )}
         <div className="grid gap-4 md:grid-cols-[1fr_auto]">
           <div className="flex flex-col gap-2">
             <label htmlFor="stock-search" className="text-base font-semibold">
@@ -122,6 +167,7 @@ export default function InventoryList({ items, initialFilter }: { items: Invento
                         </p>
                       </div>
                     </div>
+                    <div className="mt-3 flex justify-end">{editButton(p)}</div>
                   </li>
                 );
               })}
@@ -137,7 +183,10 @@ export default function InventoryList({ items, initialFilter }: { items: Invento
                     <th className="py-3 pr-4 text-right font-semibold">Reorder at</th>
                     <th className="py-3 pr-4 text-right font-semibold">Buy</th>
                     <th className="py-3 pr-4 text-right font-semibold">Sell</th>
-                    <th className="py-3 font-semibold">Status</th>
+                    <th className="py-3 pr-4 font-semibold">Status</th>
+                    <th className="py-3 font-semibold">
+                      <span className="sr-only">Edit</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -156,9 +205,10 @@ export default function InventoryList({ items, initialFilter }: { items: Invento
                         <td className="num py-3 pr-4 text-right text-muted">{formatQty(p.minStock, p.unit)}</td>
                         <td className="num py-3 pr-4 text-right text-muted">{formatINR(p.purchasePricePaise)}</td>
                         <td className="num py-3 pr-4 text-right font-semibold">{formatINR(p.sellingPricePaise)}</td>
-                        <td className="py-3">
+                        <td className="py-3 pr-4">
                           <Badge tone={s.tone}>{s.label}</Badge>
                         </td>
+                        <td className="py-2 text-right">{editButton(p)}</td>
                       </tr>
                     );
                   })}

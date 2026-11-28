@@ -3,7 +3,6 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import {
   AlertIcon,
-  BoxIcon,
   CartIcon,
   ChartIcon,
   ClockIcon,
@@ -21,12 +20,6 @@ import { addDays, istDate } from "@/lib/time";
 
 const EXAMPLES = ["Aaj kitni sale hui?", "Maggi ka stock kitna hai?", "Sunita ka kitna udhaar hai?"];
 
-const ACTIONS = [
-  { href: "/assistant?task=sale", title: "Record a Sale", subtitle: "Bolkar bill banaiye", icon: CartIcon, tone: "bg-brand-soft text-brand-dark" },
-  { href: "/inventory", title: "Add or Check Stock", subtitle: "Kya bacha hai, kya mangwana hai", icon: BoxIcon, tone: "bg-info-soft text-sky-800" },
-  { href: "/customers", title: "Customer Udhar", subtitle: "Kisne kitna dena hai", icon: UsersIcon, tone: "bg-warn-soft text-warn" },
-  { href: "/profit", title: "Profit & Cash", subtitle: "Asli kamai aur galle ka paisa", icon: ChartIcon, tone: "bg-violet-100 text-violet-800" },
-];
 
 export default function Home() {
   return (
@@ -56,23 +49,6 @@ export default function Home() {
         <Kpis />
       </Suspense>
 
-      <section aria-label="What do you want to do?" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {ACTIONS.map((a) => (
-          <Link
-            key={a.href}
-            href={a.href}
-            className="flex min-h-[140px] flex-col justify-between gap-4 rounded-2xl border border-line bg-card p-6 shadow-sm transition hover:-translate-y-0.5 hover:border-brand hover:shadow-md"
-          >
-            <span className={`flex h-14 w-14 items-center justify-center rounded-2xl ${a.tone}`}>
-              <a.icon size={32} />
-            </span>
-            <span>
-              <span className="block text-xl font-bold">{a.title}</span>
-              <span className="block text-base text-muted">{a.subtitle}</span>
-            </span>
-          </Link>
-        ))}
-      </section>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Suspense fallback={<Skeleton className="h-80" />}>

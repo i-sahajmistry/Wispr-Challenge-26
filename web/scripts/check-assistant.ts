@@ -88,6 +88,31 @@ for (const [text, intent, fields] of entries) {
   check(got.intent === intent && !wrong.length, `entry "${text}"`, `${got.intent} ${JSON.stringify(view)}`);
 }
 
+// Changing what's already recorded, through the keyword parser.
+type ChangeFields = Partial<{ product: string | null; price: number | null; cost: number | null; min_stock: number | null; customer: string | null; entry_kind: string | null }>;
+const changes: [string, IntentName | "not_a_change", ChangeFields][] = [
+  ["Maggi ka rate 15 kar do", "update_product", { product: "Maggi Masala Noodles 70g", price: 15, cost: null }],
+  ["Cheeni ka khareed daam 42 karo", "update_product", { product: "Cheeni (loose)", cost: 42, price: null }],
+  ["Parle-G 10 se kam ho to batana", "update_product", { product: "Parle-G Biscuit", min_stock: 10 }],
+  ["Surf Excel stock se hata do", "remove_product", { product: "Surf Excel 1kg" }],
+  ["Pichli entry cancel karo", "undo_entry", { customer: null, entry_kind: null }],
+  ["Galat entry ho gayi, hata do", "undo_entry", { customer: null }],
+  ["Sunita ka aakhri udhaar hatao", "undo_entry", { customer: "Sunita Verma", entry_kind: "credit" }],
+  ["Deepak ka last payment galat tha, hata do", "undo_entry", { customer: "Deepak Yadav", entry_kind: "payment" }],
+  ["Maggi ka rate kya hai?", "not_a_change", {}],
+  ["sarson ka tel hata do, sirf 3 kilo chawal", "not_a_change", {}],
+  ["Sunita ne 200 rupaye diye", "not_a_change", {}],
+  ["Maggi asal mein 30 hai", "not_a_change", {}],
+];
+const CHANGE_INTENTS: string[] = ["update_product", "remove_product", "undo_entry"];
+for (const [text, intent, fields] of changes) {
+  const got = parseTextWithRules(text, catalog);
+  const view = { product: got.items[0]?.name ?? null, price: got.items[0]?.price_rupees ?? null, cost: got.items[0]?.cost_rupees ?? null, min_stock: got.min_stock, customer: got.customer, entry_kind: got.entry_kind };
+  const wrong = Object.entries(fields).filter(([k, v]) => JSON.stringify(view[k as keyof typeof view]) !== JSON.stringify(v));
+  const ok = intent === "not_a_change" ? !CHANGE_INTENTS.includes(got.intent) : got.intent === intent && !wrong.length;
+  check(ok, `change "${text}"`, `${got.intent} ${JSON.stringify(view)}`);
+}
+
 // "Haan" / "nahi" to a preview, without the LLM.
 const quick: [string, "confirm" | "cancel" | null][] = [
   ["haan", "confirm"], ["Haan, save karo", "confirm"], ["theek hai", "confirm"], ["ok", "confirm"], ["हाँ", "confirm"],
@@ -118,6 +143,10 @@ const repairs: [string, string, Intent, (i: Intent) => boolean][] = [
   ["takes the payment way said now", "haan theek hai par UPI se tha", llm({ items: [item("chawal", 2, { unit: "kilo" })], payment_method: "cash" }), (i) => i.payment_method === "upi"],
   ["stock paid in cash", "Agarwal se 12 sarson ka tel aaya, cash mein diya", llm({ intent: "add_stock", items: [item("sarson ka tel", 12)], supplier: "Agarwal" }), (i) => i.payment_method === "cash"],
   ["fills a stock count from the sentence", "Maggi asal mein 30 hai", llm({ intent: "adjust_stock", items: [item("Maggi", null)], stock_change: "set" }), (i) => i.items[0].quantity === 30],
+  ["drops a new price that wasn't said", "Maggi ka rate badha do", llm({ intent: "update_product", items: [item("Maggi", null, { price_rupees: 16 })] }), (i) => i.items[0].price_rupees === null],
+  ["keeps a new price that was said", "Maggi ka rate 15 kar do", llm({ intent: "update_product", items: [item("Maggi", null, { price_rupees: 15 })] }), (i) => i.items[0].price_rupees === 15],
+  ["names the product the LLM left out", "Surf Excel stock se hata do", llm({ intent: "remove_product", items: [], products: ["Surf Excel"] }), (i) => i.items.length === 1],
+  ["drops a reorder level that wasn't said", "Parle-G ka alert badha do", llm({ intent: "update_product", items: [item("Parle-G", null)], min_stock: 20 }), (i) => i.min_stock === null],
   ["fills items the LLM left empty", "2 ande toot gaye", llm({ intent: "adjust_stock", items: [], stock_change: "set" }), (i) => i.items.length === 1 && i.items[0].quantity === 2 && i.stock_change === "reduce"],
 ];
 for (const [label, text, intent, ok] of repairs) {

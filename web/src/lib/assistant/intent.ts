@@ -26,6 +26,9 @@ export const INTENTS = [
   "adjust_stock",
   "add_customer",
   "add_product",
+  "update_product",
+  "remove_product",
+  "undo_entry",
   // Predictions (Stage 4)
   "forecast_revenue",
   "stock_runout",
@@ -82,6 +85,12 @@ export const IntentSchema = z.object({
   phone: z.string().nullable(),
   /** adjust_stock: reduce ("toot gaye", "kharab"), increase, or set ("asal mein 10 hai"). */
   stock_change: z.enum(["reduce", "increase", "set"]).nullable(),
+  /** update_product: the product's new name, if the owner renamed it. */
+  new_name: z.string().nullable(),
+  /** update_product: the new reorder level ("10 se kam ho to batana"). */
+  min_stock: z.number().nullable(),
+  /** undo_entry: which kind of entry to take back, if said. */
+  entry_kind: z.enum(["sale", "credit", "payment"]).nullable(),
 });
 export type Intent = z.infer<typeof IntentSchema>;
 
@@ -108,6 +117,12 @@ Intents:
 - add_stock: goods came in from a supplier. "20 kilo cheeni aayi", "Sharma se 50 Parle-G aaye"
 - adjust_stock: correct stock (damaged, counted). "2 ande toot gaye", "Maggi asal mein 10 hai"
 - add_customer / add_product: create a new customer or product.
+- update_product: change a product's details. "Maggi ka rate 15 kar do", "Tata Salt ab 22 ka hai", "cheeni ka khareed daam 42 karo",
+  "Parle-G 10 se kam ho to batana" (reorder level), "Kala namak ka naam Black Salt kar do".
+- remove_product: take a product off the stock list for good. "Kala namak stock se hata do", "Pepsi ab nahi bechenge".
+  While an entry preview is waiting, "tel hata do" changes that entry: it is NOT remove_product.
+- undo_entry: take back a sale, udhaar or payment already saved. "Pichli entry cancel karo", "Galat entry ho gayi, hata do",
+  "Sunita ka aakhri udhaar hatao", "Mohan ka last payment galat tha". Fill customer if said, and entry_kind if said.
 - forecast_revenue: future sales. "Is mahine kitni sale hogi?", "Agle hafte ka andaaza"
 - stock_runout: when a product will run out. "Cheeni kab khatam hogi?"
 - restock_suggestions: what to order. "Kya mangwana hai?", "Sharma ko kya order karun?"
@@ -132,7 +147,10 @@ Fields:
 - amount_rupees: for record_credit and record_payment, the amount. paid_rupees: only if the owner said part was paid now ("200 diye, baaki udhaar").
 - payment_method: only if said, else null ("udhaar pe/mein diya", "khaate mein likho" on a sale → "credit"). supplier: supplier or company name for add_stock, else null.
 - customer: also the person a sale or udhaar is for ("Sunita ko …" → "Sunita"), or the name for add_customer.
-- stock_change: adjust_stock only.`;
+- stock_change: adjust_stock only.
+- update_product: put the product in items (one item) with price_rupees = new selling price and cost_rupees = new buying price,
+  only those said. min_stock: the new reorder level if said. new_name: the new name if renamed. All other intents: these null.
+- entry_kind (undo_entry only): "sale" (a bill), "credit" (udhaar), "payment" (money received), or null if not said.`;
 }
 
 /** Ask the LLM what the latest message means, with a few earlier messages for context. */
@@ -210,6 +228,46 @@ export function numbersIn(text: string): number[] {
 
 export type Mention = { name: string; key: string };
 
+const TAKE_BACK = ["hata do", "hatao", "hata", "hata dijiye", "cancel", "cancel karo", "delete", "remove", "mita do", "mitao", "nikal do", "nikalo", "undo", "wapas lo"];
+const LAST_ENTRY = ["entry", "pichli", "pichhli", "pichla", "pichhla", "aakhri", "akhri", "last", "galat", "abhi wali", "abhi wala"];
+const DROP_PRODUCT = ["stock se", "list se", "dukaan se", "product", "saamaan", "saman", "bechna band", "band kar do", "band karo", "nahi bechenge", "nahi bechte", "nahi rakhenge", "delete", "remove"];
+const PRICE_WORDS = ["rate", "daam", "dam", "price", "keemat", "kimat", "mrp", "bhav", "bhaav"];
+const COST_WORDS = ["khareed", "kharid", "khareedne", "kharidne", "buying", "cost", "lagat"];
+const REORDER_WORDS = ["reorder", "alert", "minimum", "se kam ho", "kam ho to", "kam hone par", "kam ho jaye"];
+const DO_VERBS = new Set(["kar", "de", "hata", "badal", "badha", "ghata", "rakh", "bata", "likh", "mita", "nikal", "chhod", "chod", "bana"]);
+const SET_WORDS = ["kar do", "kardo", "karo", "kar dijiye", "badlo", "badal do", "change", "set", "rakho", "rakh do", "ho gaya", "ho gayi", "ab", "update", "naya", "nayi"];
+
+/**
+ * Changes to what's already recorded: a product's price or reorder level, removing a product,
+ * or taking back a saved entry. Null when the message isn't one of these.
+ */
+function changeOfRecord(t: string, tokens: string[], products: Mention[], items: Item[], customer: string | null, knownCustomer: string | null): Partial<Intent> | null {
+  const takeBack = any(t, TAKE_BACK);
+  // Taking back an entry: "pichli entry cancel karo", "Sunita ka aakhri udhaar hatao".
+  if (any(t, ["undo", "pichli entry", "pichhli entry", "last entry", "aakhri entry", "akhri entry", "galat entry"]) || (takeBack && (knownCustomer ? any(t, [...LAST_ENTRY, "udhaar", "udhar", "payment", "bill", "jama"]) : !products.length && any(t, LAST_ENTRY)))) {
+    const entry_kind = any(t, ["payment", "jama", "diye", "diya", "paise mile"]) ? "payment" : any(t, ["udhaar", "udhar", "khaate", "khate"]) ? "credit" : any(t, ["bill", "sale", "bikri"]) ? "sale" : null;
+    return { intent: "undo_entry", entry_kind, customer, items: [], amount_rupees: null };
+  }
+  if (products.length !== 1 || knownCustomer) return null;
+  const product = products[0];
+  // Numbers said outside the product's own name ("Parle-G 100g" keeps its 100).
+  const keyTokens = product.key.split(" ");
+  const start = tokens.findIndex((_, i) => keyTokens.every((k, j) => tokens[i + j] === k));
+  // "kar do" / "hata do" is "do it", not the number 2.
+  const doIt = (i: number) => tokens[i] === "do" && DO_VERBS.has(tokens[i - 1] ?? "");
+  const numbers = tokens.map((tok, i) => ((start >= 0 && i >= start && i < start + keyTokens.length) || doIt(i) ? null : numberOf(tok))).filter((n): n is number => n !== null);
+  // Removing a product: "Kala namak stock se hata do".
+  if (takeBack && !numbers.length && any(t, DROP_PRODUCT)) return { intent: "remove_product", items: [{ ...items[0], quantity: null }] };
+  // Changing a product: "Maggi ka rate 15 kar do", "Parle-G 10 se kam ho to batana".
+  const value = numbers.at(-1);
+  if (value == null) return null;
+  const line: Item = { name: product.name, quantity: null, unit: null, price_rupees: null, cost_rupees: null, total_rupees: null };
+  if (any(t, REORDER_WORDS)) return { intent: "update_product", items: [line], min_stock: value };
+  if (any(t, COST_WORDS) && (any(t, PRICE_WORDS) || any(t, SET_WORDS))) return { intent: "update_product", items: [{ ...line, cost_rupees: value }] };
+  if (any(t, PRICE_WORDS) && any(t, SET_WORDS)) return { intent: "update_product", items: [{ ...line, price_rupees: value }] };
+  return null;
+}
+
 /** Guess the intent and entry details from keywords and the names found in the text. */
 export function parseWithRules(text: string, found: { products: Mention[]; customer: string | null; supplier: string | null }): Intent {
   // Keep decimals and "₹500" through normalisation: "2.5" → "2point5", "₹500" → "rs 500", "1,500" → "1500".
@@ -264,6 +322,7 @@ export function parseWithRules(text: string, found: { products: Mention[]; custo
     intent: "unsupported", language: english ? "english" : "hinglish", products: found.products.map((m) => m.name), customer: found.customer,
     period: periods[0] ?? null, date: null, compare_to: periods[1] ?? null,
     items: [], amount_rupees: null, paid_rupees: null, payment_method: null, supplier: null, phone: null, stock_change: null,
+    new_name: null, min_stock: null, entry_kind: null,
   };
   const entry = { items, amount_rupees: amounts[0] ?? null, payment_method, customer, supplier: found.supplier, phone: t.match(/\b[6-9]\d{9}\b/)?.[0] ?? null };
 
@@ -277,6 +336,8 @@ export function parseWithRules(text: string, found: { products: Mention[]; custo
   if (any(t, ["mangwana", "mangwaun", "order karun", "order karna", "kya order", "what to order", "reorder"])) return { ...base, intent: "restock_suggestions" };
   if (any(t, ["hogi", "hoga", "andaaza", "andaza", "forecast", "predict", "will be", "next week", "agle"])) return { ...base, intent: "forecast_revenue" };
   if (!question) {
+    const change = changeOfRecord(t, tokens, found.products, items, customer, found.customer);
+    if (change) return { ...base, ...entry, ...change };
     if (any(t, ["naya customer", "new customer", "customer jodo", "customer add", "add customer", "customer banao"])) return { ...base, ...entry, intent: "add_customer" };
     if (any(t, ["naya product", "naya saamaan", "naya saman", "new product", "product jodo", "add product"])) return { ...base, ...entry, intent: "add_product" };
     if (items.length && any(t, ["toot", "tut", "toota", "tute", "toot gaye", "kharab", "damage", "damaged", "expire", "phat", "gir"])) return { ...base, ...entry, intent: "adjust_stock", stock_change: "reduce" };

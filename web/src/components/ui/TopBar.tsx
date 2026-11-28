@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { HelpIcon } from "@/components/ui/icons";
+import { HelpIcon, SettingsIcon } from "@/components/ui/icons";
 import { HomeOrBack, StoreLink } from "@/components/ui/TopBarNav";
 
 /**
- * Simple header: store name on the left, Help on the right, and a big "Back to Home"
+ * Simple header: store name on the left, voice settings and Help on the right, and a big "Back to Home"
  * button inside any sub-page (hub-and-spoke navigation, no sidebar or hamburger menu).
  */
 export default function TopBar({ storeName }: { storeName: React.ReactNode }) {
@@ -16,6 +16,14 @@ export default function TopBar({ storeName }: { storeName: React.ReactNode }) {
           <HomeOrBack storeName={storeName} />
         </Suspense>
         <div className="flex-1" />
+        <Link
+          href="/settings"
+          aria-label="Voice settings"
+          className="flex min-h-12 min-w-12 items-center justify-center gap-2 rounded-xl border border-line px-3 text-base font-semibold text-ink hover:bg-page sm:px-4"
+        >
+          <SettingsIcon size={22} />
+          <span className="hidden sm:inline">Voice</span>
+        </Link>
         <Link href="/help" className="flex min-h-12 items-center gap-2 rounded-xl border border-line px-4 text-base font-semibold text-ink hover:bg-page">
           <HelpIcon size={22} />
           Help

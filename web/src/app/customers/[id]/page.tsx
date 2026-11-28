@@ -6,6 +6,7 @@ import { PhoneIcon, ReceiptIcon, WalletIcon } from "@/components/ui/icons";
 import { Badge, Card, EmptyState, Skeleton, StatCard } from "@/components/ui/kit";
 import { formatDate, formatINR, formatTime } from "@/lib/format";
 import { getCustomerLedger } from "@/lib/queries";
+import { KhataEntryForm, RemoveEntryButton } from "./KhataTools";
 
 export default function CustomerPage({ params }: PageProps<"/customers/[id]">) {
   return (
@@ -73,7 +74,13 @@ async function Khata({ params }: { params: PageProps<"/customers/[id]">["params"
       </section>
 
       <Card>
-        <h2 className="mb-3 text-xl font-bold">Khata</h2>
+        <h2 className="mb-3 text-xl font-bold">Type karke likho</h2>
+        <KhataEntryForm customerId={customer.id} name={customer.name} />
+      </Card>
+
+      <Card>
+        <h2 className="mb-1 text-xl font-bold">Khata</h2>
+        <p className="mb-3 text-base text-muted">Galat entry? 🗑 dabakar hata dijiye.</p>
         {newestFirst.length === 0 ? (
           <EmptyState title={`${customer.name} ne abhi tak koi udhar nahi liya.`} />
         ) : (
@@ -81,8 +88,8 @@ async function Khata({ params }: { params: PageProps<"/customers/[id]">["params"
           {/* Phones: one row per entry. */}
           <ul className="flex flex-col divide-y divide-line md:hidden">
             {newestFirst.map((l) => (
-              <li key={l.id} className="flex items-start justify-between gap-3 py-3">
-                <div className="min-w-0">
+              <li key={l.id} className="flex flex-wrap items-start gap-x-2 gap-y-2 py-3">
+                <div className="min-w-0 flex-1">
                   {l.saleId && l.hasItems ? (
                     <Link href={`/sales/${l.saleId}`} className="font-medium text-brand-dark hover:underline">
                       {l.description}
@@ -100,6 +107,7 @@ async function Khata({ params }: { params: PageProps<"/customers/[id]">["params"
                   </p>
                   <p className="num text-sm text-muted">Bal. {formatINR(l.balancePaise)}</p>
                 </div>
+                <RemoveEntryButton entryId={l.id} isBill={l.type === "credit_sale" && l.hasItems} label={l.description} />
               </li>
             ))}
           </ul>
@@ -111,7 +119,10 @@ async function Khata({ params }: { params: PageProps<"/customers/[id]">["params"
                   <th className="py-3 pr-4 font-semibold">Details</th>
                   <th className="py-3 pr-4 text-right font-semibold">Udhar</th>
                   <th className="py-3 pr-4 text-right font-semibold">Paid</th>
-                  <th className="py-3 text-right font-semibold">Balance</th>
+                  <th className="py-3 pr-4 text-right font-semibold">Balance</th>
+                  <th className="py-3 font-semibold">
+                    <span className="sr-only">Remove</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -132,8 +143,11 @@ async function Khata({ params }: { params: PageProps<"/customers/[id]">["params"
                     </td>
                     <td className="num py-3 pr-4 text-right align-top font-semibold text-warn">{l.debitPaise ? formatINR(l.debitPaise) : ""}</td>
                     <td className="num py-3 pr-4 text-right align-top font-semibold text-brand-dark">{l.creditPaise ? formatINR(l.creditPaise) : ""}</td>
-                    <td className="num py-3 text-right align-top font-bold">
+                    <td className="num py-3 pr-4 text-right align-top font-bold">
                       {l.balancePaise === 0 ? <Badge tone="green">Clear</Badge> : formatINR(l.balancePaise)}
+                    </td>
+                    <td className="w-56 py-1 text-right align-top">
+                      <RemoveEntryButton entryId={l.id} isBill={l.type === "credit_sale" && l.hasItems} label={l.description} />
                     </td>
                   </tr>
                 ))}

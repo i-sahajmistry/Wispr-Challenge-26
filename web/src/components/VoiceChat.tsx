@@ -2,14 +2,13 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import SarvamKeyPanel from "@/components/SarvamKeyPanel";
-import { canSpeak, speak, stopSpeaking, warmUpVoices } from "@/components/speak";
-import { MicIcon } from "@/components/ui/icons";
+import { canSpeak, speak, stopSpeaking, unlockAudio, warmUpVoices } from "@/components/speak";
+import { MicIcon, SettingsIcon } from "@/components/ui/icons";
 import { useSarvamKey } from "@/components/useSarvamKey";
-import { useVoiceInput, type SpeechProvider } from "@/components/useVoiceInput";
+import { useVoiceInput } from "@/components/useVoiceInput";
+import { useVoiceSettings } from "@/components/voiceSettings";
 import { MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS } from "@/lib/limits";
-
-type Health = { speechInput: SpeechProvider; speechToText: string; llm: string; sarvamModel?: string };
+import type { VoiceProviders } from "@/lib/voiceProviders";
 type Card = { title: string; rows: { label: string; value: string; tone?: "green" | "amber" | "red" }[]; link?: { label: string; href: string } };
 type Option = { label: string; say: string };
 type PendingStatus = "waiting" | "confirmed" | "cancelled";
@@ -39,7 +38,6 @@ function AnswerCard({ card }: { card: Card }) {
   );
 }
 
-const STT_LABELS: Record<string, string> = { sarvam: "Sarvam AI", whisper: "local Whisper", browser: "browser" };
 const LANGS = [
   { code: "hi-IN", label: "हिंदी / Hinglish" },
   { code: "en-IN", label: "English" },
@@ -52,26 +50,42 @@ const SUGGESTIONS: Record<string, string[]> = {
 /**
  * The assistant screen: speak → speech-to-text → LLM → reply read aloud.
  * `initialQuery` sends a "Try saying" example straight away; `autoListen` opens the mic on arrival.
+ * The server's providers come in as a prop, so the mic can open the moment the page shows,
+ * while the browser still counts the owner's tap on Home as fresh.
  */
-export default function VoiceChat({ initialQuery, autoListen, task }: { initialQuery?: string; autoListen?: boolean; task?: string }) {
-  const [health, setHealth] = useState<Health | null>(null);
-  const [lang, setLang] = useState("hi-IN");
+export default function VoiceChat({
+  providers,
+  initialQuery,
+  autoListen,
+  task,
+}: {
+  providers: VoiceProviders;
+  initialQuery?: string;
+  autoListen?: boolean;
+  task?: string;
+}) {
+  const [settings, setSettings] = useVoiceSettings();
+  const lang = settings.lang;
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [readAloud, setReadAloud] = useState(true);
   const [speaking, setSpeaking] = useState(false);
+  const [micInView, setMicInView] = useState(true);
   const sarvam = useSarvamKey();
   const endRef = useRef<HTMLDivElement>(null);
+  const micRef = useRef<HTMLButtonElement>(null);
   const started = useRef(false);
 
+  useEffect(() => warmUpVoices(), []);
+
+  // The big mic scrolls away as the conversation grows; a small one then floats at the bottom.
   useEffect(() => {
-    warmUpVoices();
-    fetch("/api/health")
-      .then((r) => r.json())
-      .then((d: Health) => setHealth(d))
-      .catch(() => setHealth({ speechInput: "browser", speechToText: "browser", llm: "demo" }));
+    const el = micRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setMicInView(entry.isIntersecting), { threshold: 0.4 });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
@@ -101,9 +115,13 @@ export default function VoiceChat({ initialQuery, autoListen, task }: { initialQ
             .map(settled(data.replaced, "cancelled")),
           { role: "assistant", content: data.reply, card: data.card, options: data.options, pending: data.pending ? { id: data.pending.id, status: "waiting" } : undefined },
         ]);
-        if (readAloud && canSpeak()) {
+        if (settings.readAloud && canSpeak()) {
           setSpeaking(true);
-          speak(data.reply, lang, () => setSpeaking(false));
+          speak(data.reply, settings, {
+            natural: providers.tts === "sarvam" || Boolean(sarvam.key),
+            headers: sarvam.headers,
+            onEnd: () => setSpeaking(false),
+          });
         }
       } catch (e) {
         setError(e instanceof Error ? e.message : "Could not get a reply.");
@@ -111,7 +129,7 @@ export default function VoiceChat({ initialQuery, autoListen, task }: { initialQ
         setBusy(false);
       }
     },
-    [messages, readAloud, lang],
+    [messages, settings, providers.tts, sarvam.key, sarvam.headers],
   );
 
   const send = useCallback(
@@ -131,6 +149,7 @@ export default function VoiceChat({ initialQuery, autoListen, task }: { initialQ
   );
 
   const decide = (id: string, decision: "confirm" | "cancel") => {
+    unlockAudio();
     stopSpeaking();
     void exchange(decision === "confirm" ? "Haan, save karo" : "Cancel", () =>
       fetch("/api/assistant/decide", {
@@ -143,16 +162,16 @@ export default function VoiceChat({ initialQuery, autoListen, task }: { initialQ
 
   const voice = useVoiceInput({
     // With the visitor's own Sarvam key, audio always goes to the server for Sarvam to transcribe.
-    provider: sarvam.key ? "server" : (health?.speechInput ?? "browser"),
+    provider: sarvam.key ? "server" : providers.speechInput,
     lang,
     headers: sarvam.headers,
     onTranscript: (text) => void send(text),
     onError: setError,
   });
 
-  // Arriving from a "Try saying" chip or the big mic: act once, as soon as the providers are known.
+  // Arriving from a "Try saying" chip or a mic button: act once, straight away.
   useEffect(() => {
-    if (!health || started.current || (!initialQuery && !autoListen)) return;
+    if (started.current || (!initialQuery && !autoListen)) return;
     // Deferred so the first render with the known providers has committed (and React strict mode's
     // double effect run is cancelled cleanly).
     const t = setTimeout(() => {
@@ -161,7 +180,7 @@ export default function VoiceChat({ initialQuery, autoListen, task }: { initialQ
       else voice.start();
     }, 0);
     return () => clearTimeout(t);
-  }, [health, initialQuery, autoListen, send, voice]);
+  }, [initialQuery, autoListen, send, voice]);
 
   const recording = voice.state === "recording";
   const processing = voice.state === "processing" || busy;
@@ -174,13 +193,12 @@ export default function VoiceChat({ initialQuery, autoListen, task }: { initialQ
         : speaking
           ? "Bol raha hoon…"
           : "Tap and speak";
-  const providerLine = !health
-    ? ""
-    : sarvam.key
-      ? `Speech: Sarvam AI · LLM: ${health.sarvamModel ?? "sarvam-105b"} (your key)`
-      : `Speech: ${STT_LABELS[health.speechToText] ?? health.speechToText} · LLM: ${
-          health.llm === "demo" ? "demo mode" : health.llm === "claude" ? "Claude" : health.llm
-        }`;
+  const tapMic = () => {
+    unlockAudio();
+    stopSpeaking();
+    setSpeaking(false);
+    voice.toggle();
+  };
   const suggestions = SUGGESTIONS[task === "sale" ? "sale" : "default"];
 
   return (
@@ -201,7 +219,7 @@ export default function VoiceChat({ initialQuery, autoListen, task }: { initialQ
               role="radio"
               aria-checked={lang === l.code}
               disabled={recording}
-              onClick={() => setLang(l.code)}
+              onClick={() => setSettings({ lang: l.code as "hi-IN" | "en-IN" })}
               className={`min-h-12 rounded-full border px-5 text-base font-semibold transition ${
                 lang === l.code ? "border-brand bg-brand text-white" : "border-line bg-card text-ink hover:border-brand"
               }`}
@@ -212,13 +230,10 @@ export default function VoiceChat({ initialQuery, autoListen, task }: { initialQ
         </div>
 
         <button
+          ref={micRef}
           type="button"
-          onClick={() => {
-            stopSpeaking();
-            setSpeaking(false);
-            voice.toggle();
-          }}
-          disabled={!health || processing}
+          onClick={tapMic}
+          disabled={processing}
           aria-pressed={recording}
           aria-label={recording ? "Stop listening" : "Tap and speak"}
           className={`relative flex h-36 w-36 items-center justify-center rounded-full text-white shadow-xl transition disabled:opacity-60 ${
@@ -249,8 +264,11 @@ export default function VoiceChat({ initialQuery, autoListen, task }: { initialQ
               <button
                 key={s}
                 type="button"
-                disabled={!health || processing}
-                onClick={() => void send(s)}
+                disabled={processing}
+                onClick={() => {
+                  unlockAudio();
+                  void send(s);
+                }}
                 className="min-h-12 rounded-full border border-line bg-card px-4 text-base font-medium shadow-sm hover:border-brand disabled:opacity-60"
               >
                 “{s}”
@@ -305,7 +323,10 @@ export default function VoiceChat({ initialQuery, autoListen, task }: { initialQ
                       key={o.label}
                       type="button"
                       disabled={processing}
-                      onClick={() => void send(o.say)}
+                      onClick={() => {
+                        unlockAudio();
+                        void send(o.say);
+                      }}
                       className="min-h-12 rounded-full border border-brand bg-card px-4 text-base font-semibold text-brand-dark hover:bg-brand-soft disabled:opacity-60"
                     >
                       {o.label}
@@ -328,6 +349,7 @@ export default function VoiceChat({ initialQuery, autoListen, task }: { initialQ
         className="flex flex-col gap-2"
         onSubmit={(e) => {
           e.preventDefault();
+          unlockAudio();
           void send(draft);
         }}
       >
@@ -362,17 +384,29 @@ export default function VoiceChat({ initialQuery, autoListen, task }: { initialQ
         )}
       </form>
 
-      <details className="rounded-2xl border border-line bg-card p-5">
-        <summary className="flex min-h-12 cursor-pointer items-center text-lg font-semibold">Voice settings</summary>
-        <div className="mt-3 flex flex-col gap-4">
-          <label className="flex min-h-12 items-center gap-3 text-lg">
-            <input type="checkbox" checked={readAloud} onChange={(e) => setReadAloud(e.target.checked)} className="h-6 w-6 accent-[var(--color-brand)]" />
-            Read replies aloud
-          </label>
-          <SarvamKeyPanel activeKey={sarvam.key} remembered={sarvam.remembered} onSave={sarvam.save} onClear={sarvam.clear} />
-          {providerLine && <p className="text-base text-faint">{providerLine}</p>}
-        </div>
-      </details>
+      <Link
+        href="/settings"
+        className="flex min-h-12 items-center gap-2 self-start rounded-xl border border-line bg-card px-4 text-base font-semibold hover:border-brand"
+      >
+        <SettingsIcon size={22} />
+        Voice settings
+      </Link>
+
+      {!micInView && (
+        <button
+          type="button"
+          onClick={tapMic}
+          disabled={processing}
+          aria-pressed={recording}
+          aria-label={recording ? "Stop listening" : "Tap and speak"}
+          className={`fixed bottom-5 right-4 z-40 flex min-h-16 items-center gap-2 rounded-full px-6 text-lg font-bold text-white shadow-lg transition disabled:opacity-60 sm:right-6 ${
+            recording ? "bg-danger shadow-red-900/25" : "bg-brand shadow-emerald-900/20 hover:bg-brand-dark"
+          }`}
+        >
+          {recording ? <span className="h-5 w-5 rounded bg-white" aria-hidden="true" /> : <MicIcon size={26} />}
+          {recording ? `Bas (${voice.secondsLeft}s)` : processing ? "…" : "Bolo"}
+        </button>
+      )}
     </main>
   );
 }

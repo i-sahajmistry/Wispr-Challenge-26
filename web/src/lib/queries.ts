@@ -168,11 +168,13 @@ export type InventoryItem = {
   purchasePricePaise: number;
   sellingPricePaise: number;
   supplier: string | null;
+  aliases: string[];
 };
 
 export async function getInventory(): Promise<InventoryItem[]> {
   const r = await rows<Record<string, string | null>>(sql`
-    select p.id, p.name, p.category, p.unit, p.quantity, p.min_stock, p.purchase_price_paise, p.selling_price_paise, s.name as supplier
+    select p.id, p.name, p.category, p.unit, p.quantity, p.min_stock, p.purchase_price_paise, p.selling_price_paise, s.name as supplier,
+           array_to_string(p.aliases, '|') as aliases
     from products p left join suppliers s on s.id = p.supplier_id where p.is_active order by p.category, p.name`);
   return r.map((p) => ({
     id: p.id!,
@@ -184,6 +186,7 @@ export async function getInventory(): Promise<InventoryItem[]> {
     purchasePricePaise: n(p.purchase_price_paise),
     sellingPricePaise: n(p.selling_price_paise),
     supplier: p.supplier,
+    aliases: p.aliases ? p.aliases.split("|") : [],
   }));
 }
 
@@ -206,20 +209,21 @@ export async function getCustomers(): Promise<CustomerRow[]> {
   }));
 }
 
-export type LedgerRow = { id: string; at: string; description: string; debitPaise: number; creditPaise: number; balancePaise: number; saleId: string | null; hasItems: boolean };
+export type LedgerRow = { id: string; at: string; type: string; description: string; debitPaise: number; creditPaise: number; balancePaise: number; saleId: string | null; hasItems: boolean };
 
 /** One customer's khata: every udhar and repayment with a running balance (oldest first). */
 export async function getCustomerLedger(customerId: string) {
   const [customer] = await rows<Record<string, string | null>>(sql`select id, name, phone, notes, created_at from customers where id = ${customerId}`);
   if (!customer) return null;
   const r = await rows<Record<string, string | null | boolean>>(sql`
-    select l.id, l.created_at, l.description, l.amount_paise, l.reference_id, coalesce(s.has_items, false) as has_items,
+    select l.id, l.created_at, l.type, l.description, l.amount_paise, l.reference_id, coalesce(s.has_items, false) as has_items,
            sum(l.amount_paise) over (order by l.created_at, l.amount_paise desc rows between unbounded preceding and current row) as running
     from customer_ledger l left join sales s on s.id = l.reference_id
     where l.customer_id = ${customerId} order by l.created_at, l.amount_paise desc`);
   const ledger: LedgerRow[] = r.map((l) => ({
     id: l.id as string,
     at: new Date(l.created_at as string).toISOString(),
+    type: l.type as string,
     description: l.description as string,
     debitPaise: n(l.amount_paise) > 0 ? n(l.amount_paise) : 0,
     creditPaise: n(l.amount_paise) < 0 ? -n(l.amount_paise) : 0,

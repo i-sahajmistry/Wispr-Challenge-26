@@ -1,7 +1,8 @@
 import { connection } from "next/server";
 import { count } from "drizzle-orm";
-import { config, demoMode } from "@/lib/config";
+import { demoMode } from "@/lib/config";
 import { getHandle, schema } from "@/lib/db";
+import { voiceProviders } from "@/lib/voiceProviders";
 
 // Tells the UI which providers are active. Never returns secret values.
 export async function GET() {
@@ -24,12 +25,6 @@ export async function GET() {
     database,
     ok: true,
     demoMode,
-    // "server" means the browser records audio and the server transcribes it.
-    speechInput: config.stt === "browser" ? "browser" : "server",
-    speechToText: config.stt,
-    llm:
-      config.llm === "openai-compatible" ? config.llmModel : config.llm === "sarvam" ? config.sarvamLlmModel : config.llm,
-    // Model used when a visitor pastes their own Sarvam key.
-    sarvamModel: config.sarvamLlmModel,
+    ...voiceProviders(),
   });
 }

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { BoxIcon, CartIcon, ChartIcon, CheckIcon, MicIcon, UsersIcon } from "@/components/ui/icons";
+import { BoxIcon, CartIcon, ChartIcon, CheckIcon, MicIcon, PencilIcon, UsersIcon } from "@/components/ui/icons";
 import { Card, PageTitle } from "@/components/ui/kit";
 
 export const metadata: Metadata = { title: "Help · Dukaan CFO" };
@@ -20,6 +20,11 @@ const GUIDES = [
     icon: UsersIcon,
     title: "Udhar",
     say: ["Mohan Singh ka kitna udhaar hai?", "Deepak ne 200 rupaye wapas diye"],
+  },
+  {
+    icon: PencilIcon,
+    title: "Change or fix",
+    say: ["Maggi ka rate 15 kar do", "Pichli entry cancel karo", "Sunita ka aakhri udhaar hatao", "Kala namak stock se hata do"],
   },
   {
     icon: ChartIcon,

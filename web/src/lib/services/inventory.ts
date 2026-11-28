@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { schema, type Executor, type Tx } from "@/lib/db";
 import { roundQty } from "@/lib/money";
 import { ServiceError, assertPositivePaise, assertPositiveQty } from "@/lib/services/errors";
@@ -18,9 +18,22 @@ export type NewProduct = {
   supplierId?: string | null;
 };
 
+/** Two active products with the same name would make voice entries ambiguous. */
+async function assertNameFree(ex: Executor, name: string, exceptId?: string) {
+  const [clash] = await ex
+    .select({ id: products.id })
+    .from(products)
+    .where(and(eq(products.isActive, true), sql`lower(${products.name}) = lower(${name})`, exceptId ? ne(products.id, exceptId) : undefined));
+  if (clash) throw new ServiceError("invalid", `${name} is already in your stock list.`);
+}
+
+const cleanAliases = (aliases: string[] | undefined) =>
+  Array.from(new Set((aliases ?? []).map((a) => a.trim()).filter(Boolean))).slice(0, 20);
+
 export async function addProduct(ex: Executor, input: NewProduct) {
   const name = input.name.trim();
   if (!name) throw new ServiceError("invalid", "Product name is required.");
+  await assertNameFree(ex, name);
   assertPositivePaise(input.sellingPricePaise, "Selling price");
   assertPositivePaise(input.purchasePricePaise, "Purchase price");
   const openingQty = roundQty(input.openingQty ?? 0);
@@ -36,7 +49,7 @@ export async function addProduct(ex: Executor, input: NewProduct) {
         purchasePricePaise: input.purchasePricePaise,
         sellingPricePaise: input.sellingPricePaise,
         minStock: input.minStock ?? 0,
-        aliases: input.aliases ?? [],
+        aliases: cleanAliases(input.aliases),
         supplierId: input.supplierId ?? null,
       })
       .returning();
@@ -103,4 +116,59 @@ export async function setStock(ex: Executor, input: { productId: string; quantit
     if (change === 0) return target;
     return moveStock(tx, { productId: input.productId, change, reason: "adjustment", note: input.note ?? "Stock counted" });
   });
+}
+
+export type ProductChanges = {
+  name?: string;
+  category?: string;
+  aliases?: string[];
+  purchasePricePaise?: number;
+  sellingPricePaise?: number;
+  minStock?: number;
+};
+
+/**
+ * Edits a product's details. Price changes apply to new bills only: each past bill keeps the
+ * price and cost it was made at, so earlier profit doesn't change.
+ */
+export async function updateProduct(ex: Executor, productId: string, changes: ProductChanges) {
+  const set: Partial<typeof products.$inferInsert> = { updatedAt: new Date() };
+  if (changes.name !== undefined) {
+    const name = changes.name.trim();
+    if (!name) throw new ServiceError("invalid", "Product name is required.");
+    await assertNameFree(ex, name, productId);
+    set.name = name;
+  }
+  if (changes.category !== undefined) set.category = changes.category.trim() || "Other";
+  if (changes.aliases !== undefined) set.aliases = cleanAliases(changes.aliases);
+  if (changes.sellingPricePaise !== undefined) {
+    assertPositivePaise(changes.sellingPricePaise, "Selling price");
+    set.sellingPricePaise = changes.sellingPricePaise;
+  }
+  if (changes.purchasePricePaise !== undefined) {
+    assertPositivePaise(changes.purchasePricePaise, "Buying price");
+    set.purchasePricePaise = changes.purchasePricePaise;
+  }
+  if (changes.minStock !== undefined) {
+    const min = roundQty(changes.minStock);
+    if (!Number.isFinite(min) || min < 0) throw new ServiceError("invalid", "Reorder level cannot be negative.");
+    set.minStock = min;
+  }
+  const [row] = await ex.update(products).set(set).where(and(eq(products.id, productId), eq(products.isActive, true))).returning();
+  if (!row) throw new ServiceError("not_found", "Product not found.");
+  return row;
+}
+
+/**
+ * Stops selling a product. It leaves the stock list and voice entries, but stays in old bills
+ * and reports, so nothing already recorded changes.
+ */
+export async function removeProduct(ex: Executor, productId: string) {
+  const [row] = await ex
+    .update(products)
+    .set({ isActive: false, updatedAt: new Date() })
+    .where(and(eq(products.id, productId), eq(products.isActive, true)))
+    .returning({ name: products.name });
+  if (!row) throw new ServiceError("not_found", "Product not found.");
+  return row;
 }

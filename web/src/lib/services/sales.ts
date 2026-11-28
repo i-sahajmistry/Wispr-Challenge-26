@@ -1,11 +1,11 @@
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { schema, type Executor } from "@/lib/db";
 import { lineTotalPaise, roundQty } from "@/lib/money";
 import { getCustomerBalance } from "@/lib/services/customers";
 import { ServiceError, assertPositiveQty } from "@/lib/services/errors";
 import { moveStock } from "@/lib/services/inventory";
 
-const { sales, saleItems, products, customers, customerLedger } = schema;
+const { sales, saleItems, products, customers, customerLedger, inventoryMovements } = schema;
 
 export type SaleInput = {
   customerId?: string | null;
@@ -102,5 +102,34 @@ export async function recordSale(ex: Executor, input: SaleInput) {
       balancePaise = await getCustomerBalance(tx, customerId);
     }
     return { sale, totalPaise: bill.totalPaise, outstandingPaise: bill.outstandingPaise, remainingStock: remaining, balancePaise };
+  });
+}
+
+/**
+ * Undoes a bill entered by mistake, as if it was never made: its items go back on the shelf,
+ * any udhar it added leaves the customer's khata, and the money it brought in leaves the books.
+ */
+export async function cancelSale(ex: Executor, saleId: string) {
+  return ex.transaction(async (tx) => {
+    const [sale] = await tx.select().from(sales).where(eq(sales.id, saleId)).for("update");
+    if (!sale) throw new ServiceError("not_found", "This bill was not found. It may already be cancelled.");
+    const before = sale.customerId ? await getCustomerBalance(tx, sale.customerId) : 0;
+    const moves = await tx
+      .select({ productId: inventoryMovements.productId, change: inventoryMovements.changeQty })
+      .from(inventoryMovements)
+      .where(and(eq(inventoryMovements.reason, "sale"), eq(inventoryMovements.referenceId, saleId)));
+    for (const m of moves) {
+      await tx
+        .update(products)
+        .set({ quantity: sql`${products.quantity} - ${m.change}`, updatedAt: new Date() })
+        .where(eq(products.id, m.productId));
+    }
+    await tx.delete(inventoryMovements).where(and(eq(inventoryMovements.reason, "sale"), eq(inventoryMovements.referenceId, saleId)));
+    await tx.delete(customerLedger).where(and(eq(customerLedger.type, "credit_sale"), eq(customerLedger.referenceId, saleId)));
+    await tx.delete(sales).where(eq(sales.id, saleId));
+    if (sale.customerId && (await getCustomerBalance(tx, sale.customerId)) < Math.min(0, before)) {
+      throw new ServiceError("invalid", "The customer has paid since this bill, so cancelling it would leave them in advance. Remove that payment first if it was also wrong.");
+    }
+    return { totalPaise: sale.totalPaise, customerId: sale.customerId, items: moves.length };
   });
 }

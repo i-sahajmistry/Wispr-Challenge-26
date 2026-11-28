@@ -408,7 +408,7 @@ export async function answer(intent: Intent, catalog: Catalog, now = new Date())
       return { reply: pick(lang, "Namaste! Boliye, dukaan ka kya hisaab dekhna hai?", "Namaste! What would you like to know about the shop?"), options: EXAMPLES };
     case "help":
       return {
-        reply: pick(lang, "Main aapki dukaan ki sale, stock aur udhaar ke baare mein bata sakta hoon. Jaise: aaj kitni sale hui, Maggi kitni bachi hai, ya Sunita ka kitna udhaar hai.", "I can tell you about your sales, stock and udhaar. For example: today's sales, how much Maggi is left, or how much Sunita owes."),
+        reply: pick(lang, "Main aapki dukaan ki sale, stock aur udhaar ke baare mein bata sakta hoon, aur entry likh, badal ya hata sakta hoon. Jaise: aaj kitni sale hui, Maggi ka rate 15 kar do, ya pichli entry cancel karo.", "I can tell you about your sales, stock and udhaar, and write, change or take back entries. For example: today's sales, make Maggi's price 15, or cancel the last entry."),
         options: EXAMPLES,
       };
     default:

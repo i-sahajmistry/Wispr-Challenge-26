@@ -1,12 +1,12 @@
 import "server-only";
-import { eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { getDb, schema, type Executor } from "@/lib/db";
 import { formatINR as inr, lineTotalPaise, roundQty } from "@/lib/money";
-import { addCustomer, getCustomerBalance, recordCredit, recordPayment } from "@/lib/services/customers";
+import { addCustomer, getCustomerBalance, recordCredit, recordPayment, removeLedgerEntry } from "@/lib/services/customers";
 import { ServiceError } from "@/lib/services/errors";
-import { addProduct, addStock, reduceStock, setStock } from "@/lib/services/inventory";
+import { addProduct, addStock, reduceStock, removeProduct, setStock, updateProduct, type ProductChanges } from "@/lib/services/inventory";
 import { recordPurchase } from "@/lib/services/purchases";
-import { priceBill, recordSale } from "@/lib/services/sales";
+import { cancelSale, priceBill, recordSale } from "@/lib/services/sales";
 import { pick, qty, rs, spoken, type AssistantReply, type Card, type Lang, type Option } from "./answer";
 import type { Intent, IntentName, Item } from "./intent";
 import { resolve, type Catalog, type CatalogEntry } from "./resolve";
@@ -28,11 +28,14 @@ export type Action =
   | { type: "stock_in"; lang: Lang; supplierName: string | null; items: StockLine[]; paidPaise: number | null; method?: "cash" | "upi"; updateCost: boolean }
   | { type: "adjust"; lang: Lang; items: AdjustLine[] }
   | { type: "customer"; lang: Lang; name: string; phone: string | null }
-  | { type: "product"; lang: Lang; name: string; unit: Unit; sellingPricePaise: number; purchasePricePaise: number; costGuessed: boolean; openingQty: number; minStock: number };
+  | { type: "product"; lang: Lang; name: string; unit: Unit; sellingPricePaise: number; purchasePricePaise: number; costGuessed: boolean; openingQty: number; minStock: number }
+  | { type: "product_update"; lang: Lang; productId: string; name: string; changes: ProductChanges }
+  | { type: "product_remove"; lang: Lang; productId: string; name: string }
+  | { type: "undo"; lang: Lang; target: "sale" | "ledger"; id: string; customerId: string | null; customerName: string | null; what: string };
 
 export type Draft = { action: Action; preview: AssistantReply } | { reply: AssistantReply };
 
-export const WRITE_INTENTS = new Set(["record_sale", "record_credit", "record_payment", "add_stock", "adjust_stock", "add_customer", "add_product"]);
+export const WRITE_INTENTS = new Set(["record_sale", "record_credit", "record_payment", "add_stock", "adjust_stock", "add_customer", "add_product", "update_product", "remove_product", "undo_entry"]);
 
 const paise = (rupees: number) => Math.round(rupees * 100);
 
@@ -421,6 +424,220 @@ function draftProduct(intent: Intent, catalog: Catalog): Draft {
   };
 }
 
+// --- Changing what's recorded ------------------------------------------------------------------
+
+/** The one product a change is about, or a reply asking which. */
+async function oneProduct(intent: Intent, catalog: Catalog, text: string, ask: string, askEn: string): Promise<{ ok: true; product: ProductRow } | { ok: false; reply: AssistantReply }> {
+  const lang = intent.language;
+  const said = intent.items[0]?.name ?? intent.products[0];
+  if (!said) return { ok: false, reply: { reply: pick(lang, ask, askEn) } };
+  const r = await resolveItems([{ name: said, quantity: null, unit: null, price_rupees: null, cost_rupees: null, total_rupees: null }], catalog, lang, text);
+  return r.ok ? { ok: true, product: r.lines[0].product } : r;
+}
+
+async function draftUpdateProduct(intent: Intent, catalog: Catalog, text: string): Promise<Draft> {
+  const lang = intent.language;
+  const found = await oneProduct(intent, catalog, text, "Kis saamaan ka daam badalna hai? Jaise: Maggi ka rate 15 kar do.", "Which product should I change? For example: make Maggi's price 15.");
+  if (!found.ok) return { reply: found.reply };
+  const p = found.product;
+  const unit = p.unit as Unit;
+  const item = intent.items[0];
+  const changes: ProductChanges = {};
+  if (item?.price_rupees) changes.sellingPricePaise = paise(item.price_rupees);
+  if (item?.cost_rupees) changes.purchasePricePaise = paise(item.cost_rupees);
+  if (intent.min_stock != null && intent.min_stock >= 0) changes.minStock = roundQty(intent.min_stock);
+  const newName = intent.new_name?.trim();
+  if (newName && normalize(newName) !== normalize(p.name)) {
+    const taken = catalog.products.find((c) => c.id !== p.id && normalize(c.name) === normalize(newName));
+    if (taken) return { reply: { reply: pick(lang, `${taken.name} naam ka saamaan pehle se hai. Koi aur naam boliye.`, `There's already a product called ${taken.name}. Please pick another name.`) } };
+    changes.name = newName;
+    changes.aliases = [...new Set([...(p.aliases ?? []), p.name.toLowerCase()])]; // the old name still works by voice
+  }
+  const rows: Card["rows"] = [];
+  const parts: string[] = [];
+  const partsEn: string[] = [];
+  if (changes.name) {
+    rows.push({ label: pick(lang, "Naam", "Name"), value: `${p.name} → ${changes.name}` });
+    parts.push(`naam ${changes.name}`);
+    partsEn.push(`name to ${changes.name}`);
+  }
+  if (changes.sellingPricePaise != null) {
+    if (changes.sellingPricePaise === p.sellingPricePaise) delete changes.sellingPricePaise;
+    else {
+      rows.push({ label: pick(lang, "Bechne ka daam", "Selling price"), value: `${rs(p.sellingPricePaise)} → ${rs(changes.sellingPricePaise)}`, tone: "green" });
+      parts.push(`bechne ka daam ${rs(p.sellingPricePaise)} se ${rs(changes.sellingPricePaise)}`);
+      partsEn.push(`selling price from ${rs(p.sellingPricePaise)} to ${rs(changes.sellingPricePaise)}`);
+    }
+  }
+  if (changes.purchasePricePaise != null) {
+    if (changes.purchasePricePaise === p.purchasePricePaise) delete changes.purchasePricePaise;
+    else {
+      rows.push({ label: pick(lang, "Khareed daam", "Buying price"), value: `${rs(p.purchasePricePaise)} → ${rs(changes.purchasePricePaise)}` });
+      parts.push(`khareed daam ${rs(p.purchasePricePaise)} se ${rs(changes.purchasePricePaise)}`);
+      partsEn.push(`buying price from ${rs(p.purchasePricePaise)} to ${rs(changes.purchasePricePaise)}`);
+    }
+  }
+  if (changes.minStock != null) {
+    if (changes.minStock === p.minStock) delete changes.minStock;
+    else {
+      rows.push({ label: pick(lang, "Kam hone ki chetavni", "Reorder at"), value: `${qty(lang, p.minStock, unit)} → ${qty(lang, changes.minStock, unit)}` });
+      parts.push(`kam hone ki chetavni ${qty(lang, p.minStock, unit)} se ${qty(lang, changes.minStock, unit)}`);
+      partsEn.push(`reorder alert at ${qty(lang, changes.minStock, unit)}`);
+    }
+  }
+  if (!rows.length) {
+    const same = item?.price_rupees || item?.cost_rupees || intent.min_stock != null;
+    return {
+      reply: {
+        reply: same
+          ? pick(lang, `${spoken(p.name)} mein yeh pehle se hi hai, kuch badalna nahi pada.`, `${spoken(p.name)} already has that; nothing to change.`)
+          : pick(lang, `${spoken(p.name)} mein kya badalna hai? Bechne ka daam ${rs(p.sellingPricePaise)}, khareed daam ${rs(p.purchasePricePaise)} hai. Jaise boliye: ${spoken(p.name)} ka rate 15 kar do.`, `What should I change for ${spoken(p.name)}? It sells at ${rs(p.sellingPricePaise)} and costs ${rs(p.purchasePricePaise)}. For example: make ${spoken(p.name)}'s price 15.`),
+      },
+    };
+  }
+  const sell = changes.sellingPricePaise ?? p.sellingPricePaise;
+  const cost = changes.purchasePricePaise ?? p.purchasePricePaise;
+  const loss = sell < cost ? pick(lang, ` Dhyan dein: bechne ka daam khareed se kam hai, har ${qty(lang, 1, unit).replace(/^1 /, "")} par ghaata hoga.`, ` Note: it would sell below its buying price, at a loss.`) : "";
+  return {
+    action: { type: "product_update", lang, productId: p.id, name: p.name, changes },
+    preview: {
+      reply: pick(lang, `${spoken(p.name)}: ${parts.join(", ")} karun?${loss} Purane bill nahi badlenge.`, `${spoken(p.name)}: change the ${partsEn.join(", ")}?${loss} Past bills stay as they were.`),
+      card: { title: pick(lang, `${p.name} badlo`, `Edit ${p.name}`), rows },
+    },
+  };
+}
+
+async function draftRemoveProduct(intent: Intent, catalog: Catalog, text: string): Promise<Draft> {
+  const lang = intent.language;
+  const found = await oneProduct(intent, catalog, text, "Kaunsa saamaan stock list se hatana hai?", "Which product should I take off the stock list?");
+  if (!found.ok) return { reply: found.reply };
+  const p = found.product;
+  const unit = p.unit as Unit;
+  const left = p.quantity > 0 ? pick(lang, ` Abhi ${qty(lang, p.quantity, unit)} stock mein hai.`, ` ${qty(lang, p.quantity, unit)} is still in stock.`) : "";
+  return {
+    action: { type: "product_remove", lang, productId: p.id, name: p.name },
+    preview: {
+      reply: pick(lang, `${spoken(p.name)} ko stock list se hata dun?${left} Purane bill aur report mein yeh rahega.`, `Take ${spoken(p.name)} off the stock list?${left} Old bills and reports keep it.`),
+      card: {
+        title: pick(lang, "Saamaan hatao", "Remove product"),
+        rows: [
+          { label: pick(lang, "Naam", "Name"), value: p.name, tone: "red" },
+          { label: pick(lang, "Stock", "Stock"), value: qty(lang, p.quantity, unit) },
+        ],
+      },
+    },
+  };
+}
+
+const when = (d: Date) => d.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
+
+/** "3 Maggi, 2 kilo chawal" for a bill, from its saved lines. */
+async function billLines(saleId: string, lang: Lang): Promise<string> {
+  const db = await getDb();
+  const rows = await db
+    .select({ name: schema.products.name, unit: schema.products.unit, quantity: schema.saleItems.quantity })
+    .from(schema.saleItems)
+    .innerJoin(schema.products, eq(schema.products.id, schema.saleItems.productId))
+    .where(eq(schema.saleItems.saleId, saleId));
+  const list = rows.slice(0, 4).map((r) => `${qty(lang, r.quantity, r.unit as Unit)} ${spoken(r.name)}`).join(", ");
+  return rows.length > 4 ? `${list} +${rows.length - 4}` : list;
+}
+
+/**
+ * Takes back a saved entry: a customer's latest udhaar / payment / bill when a name is said,
+ * otherwise the latest bill or payment in the shop. Shown first, saved only on yes.
+ */
+async function draftUndo(intent: Intent, catalog: Catalog, text: string): Promise<Draft> {
+  const lang = intent.language;
+  const db = await getDb();
+  const kind = intent.entry_kind;
+  let customer: { id: string; name: string } | null = null;
+  if (intent.customer) {
+    const m = resolve(intent.customer, catalog.customers);
+    if (m.status === "ambiguous") return { reply: whichOne(lang, intent.customer, m.options, text, "customer") };
+    if (m.status === "none") return { reply: { reply: pick(lang, `"${intent.customer}" ka koi khaata nahi mila.`, `No account found for "${intent.customer}".`) } };
+    customer = { id: m.entry.id, name: m.entry.name };
+  }
+  const L = schema.customerLedger;
+  const S = schema.sales;
+
+  // The latest khata line (with a customer) or bill / payment (without).
+  type Found = { target: "sale" | "ledger"; id: string; at: Date; amountPaise: number; customerId: string | null; saleId: string | null; isPayment: boolean };
+  let found: Found | null = null;
+  if (customer) {
+    const types = kind === "payment" ? (["repayment"] as const) : kind ? (["credit_sale"] as const) : (["credit_sale", "repayment"] as const);
+    const [row] = await db.select().from(L).where(and(eq(L.customerId, customer.id), inArray(L.type, [...types]))).orderBy(desc(L.createdAt)).limit(1);
+    if (row) found = { target: "ledger", id: row.id, at: row.createdAt, amountPaise: row.amountPaise, customerId: row.customerId, saleId: row.type === "credit_sale" ? row.referenceId : null, isPayment: row.type === "repayment" };
+  } else {
+    const [bill] =
+      kind === "payment"
+        ? []
+        : await db.select().from(S).where(kind === "credit" ? lt(S.paidPaise, S.totalPaise) : sql`true`).orderBy(desc(S.createdAt)).limit(1);
+    const [paid] = kind === "sale" || kind === "credit" ? [] : await db.select().from(L).where(eq(L.type, "repayment")).orderBy(desc(L.createdAt)).limit(1);
+    if (bill && (!paid || bill.createdAt >= paid.createdAt)) found = { target: "sale", id: bill.id, at: bill.createdAt, amountPaise: bill.totalPaise, customerId: bill.customerId, saleId: bill.id, isPayment: false };
+    else if (paid) found = { target: "ledger", id: paid.id, at: paid.createdAt, amountPaise: paid.amountPaise, customerId: paid.customerId, saleId: null, isPayment: true };
+  }
+  if (!found) {
+    const whose = customer ? pick(lang, `${customer.name} ki `, `${customer.name}'s `) : "";
+    return { reply: { reply: pick(lang, `${whose}hataane layak koi entry nahi mili.`, `I couldn't find ${whose ? whose : "an "}entry to take back.`) } };
+  }
+
+  let name = customer?.name ?? null;
+  if (!name && found.customerId) [{ name }] = await db.select({ name: schema.customers.name }).from(schema.customers).where(eq(schema.customers.id, found.customerId));
+  const bill = found.saleId ? (await db.select().from(S).where(eq(S.id, found.saleId)))[0] : undefined;
+  const items = bill?.hasItems ? await billLines(bill.id, lang) : "";
+  const amount = Math.abs(found.amountPaise);
+  const at = when(found.at);
+  const what = found.isPayment
+    ? pick(lang, `${name} ka ${rs(amount)} payment`, `${name}'s ${rs(amount)} payment`)
+    : bill && bill.hasItems
+      ? pick(lang, `${rs(bill.totalPaise)} ka bill${name ? ` (${name})` : ""}: ${items}`, `the ${rs(bill.totalPaise)} bill${name ? ` (${name})` : ""}: ${items}`)
+      : pick(lang, `${name} ka ${rs(amount)} udhaar`, `${name}'s ${rs(amount)} udhaar`);
+  const before = found.customerId ? await getCustomerBalance(db, found.customerId) : 0;
+  const owedOnBill = bill ? bill.totalPaise - bill.paidPaise : found.isPayment ? 0 : amount;
+  const after = found.isPayment ? before + amount : before - owedOnBill;
+  if (!found.isPayment && found.customerId && after < 0) {
+    return {
+      reply: {
+        reply: pick(lang, `${name} ne iske baad paise diye hain, isliye ${bill?.hasItems ? `yeh ${rs(bill.totalPaise)} ka bill` : `yeh ${rs(amount)} ka udhaar`} (${at}) hataane se unka ${rs(-after)} advance ban jayega. Agar woh payment bhi galat tha to pehle use hataiye: "${name} ka aakhri payment hatao".`, `${name} has paid since then, so taking back ${bill?.hasItems ? `the ${rs(bill.totalPaise)} bill` : `the ${rs(amount)} udhaar`} (${at}) would leave them ${rs(-after)} in advance. If that payment was also wrong, take it back first: "remove ${name}'s last payment".`),
+      },
+    };
+  }
+  const effects: string[] = [];
+  const effectsEn: string[] = [];
+  if (bill?.hasItems) {
+    effects.push("saamaan wapas stock mein jayega");
+    effectsEn.push("the items go back into stock");
+  }
+  if (found.customerId && (found.isPayment || owedOnBill > 0)) {
+    effects.push(`${name} ka udhaar ${rs(before)} se ${after < 0 ? `${rs(-after)} advance` : rs(after)} ho jayega`);
+    effectsEn.push(`${name}'s udhaar goes from ${rs(before)} to ${after < 0 ? `${rs(-after)} advance` : rs(after)}`);
+  }
+  if (bill && bill.paidPaise > 0) {
+    effects.push(`${rs(bill.paidPaise)} galle ke hisaab se kam hoga`);
+    effectsEn.push(`${rs(bill.paidPaise)} comes off the cash count`);
+  }
+  const capital = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
+  const effectText = effects.length ? pick(lang, ` ${capital(effects.join(", "))}.`, ` ${capital(effectsEn.join("; "))}.`) : "";
+  return {
+    action: { type: "undo", lang, target: found.target, id: found.id, customerId: found.customerId, customerName: name, what },
+    preview: {
+      reply: pick(lang, `Yeh entry hataun: ${what}, ${at}?${effectText}`, `Take back ${what}, from ${at}?${effectText}`),
+      card: {
+        title: pick(lang, bill && !found.isPayment ? "Bill cancel" : "Entry hatao", bill && !found.isPayment ? "Cancel bill" : "Remove entry"),
+        rows: [
+          { label: pick(lang, "Entry", "Entry"), value: found.isPayment ? pick(lang, "Payment mila", "Payment received") : bill?.hasItems ? pick(lang, "Bill", "Bill") : pick(lang, "Udhaar", "Udhaar") },
+          ...(name ? [{ label: pick(lang, "Customer", "Customer"), value: name }] : []),
+          ...(items ? [{ label: pick(lang, "Saamaan", "Items"), value: items }] : []),
+          { label: pick(lang, "Rakam", "Amount"), value: rs(found.isPayment ? amount : (bill?.totalPaise ?? amount)), tone: "red" },
+          { label: pick(lang, "Kab", "When"), value: at },
+          ...(found.customerId && (found.isPayment || owedOnBill > 0) ? [{ label: pick(lang, "Naya baaki", "New balance"), value: after < 0 ? pick(lang, `${rs(-after)} advance`, `${rs(-after)} advance`) : rs(after), tone: "amber" as const }] : []),
+        ],
+      },
+    },
+  };
+}
+
 /** A checked draft for an entry intent, or a reply asking for what's missing. */
 export async function draftEntry(intent: Intent, catalog: Catalog, text: string): Promise<Draft> {
   switch (intent.intent) {
@@ -438,6 +655,12 @@ export async function draftEntry(intent: Intent, catalog: Catalog, text: string)
       return draftCustomer(intent, catalog);
     case "add_product":
       return draftProduct(intent, catalog);
+    case "update_product":
+      return draftUpdateProduct(intent, catalog, text);
+    case "remove_product":
+      return draftRemoveProduct(intent, catalog, text);
+    case "undo_entry":
+      return draftUndo(intent, catalog, text);
     default:
       throw new Error(`Not an entry intent: ${intent.intent}`);
   }
@@ -548,6 +771,47 @@ async function execute(tx: Executor, a: Action): Promise<{ resultId: string | nu
       const p = await addProduct(tx, { name: a.name, category: "Other", unit: a.unit, sellingPricePaise: a.sellingPricePaise, purchasePricePaise: a.purchasePricePaise, openingQty: a.openingQty, minStock: a.minStock, aliases: [a.name.toLowerCase()] });
       return { resultId: p.id, reply: { reply: pick(lang, `${done}${a.name} stock mein jod diya.`, `${done}${a.name} added to your stock.`), card: { title: a.name, rows: [{ label: pick(lang, "Stock", "Stock"), value: qty(lang, a.openingQty, a.unit) }], link: { label: pick(lang, "Stock dekhiye", "View stock"), href: "/inventory" } } } };
     }
+    case "product_update": {
+      const p = await updateProduct(tx, a.productId, a.changes);
+      return {
+        resultId: p.id,
+        reply: {
+          reply: pick(lang, `${done}${spoken(p.name)} badal diya. Bechne ka daam ${rs(p.sellingPricePaise)}, khareed ${rs(p.purchasePricePaise)}.`, `${done}${spoken(p.name)} updated. Sells at ${rs(p.sellingPricePaise)}, costs ${rs(p.purchasePricePaise)}.`),
+          card: {
+            title: p.name,
+            rows: [
+              { label: pick(lang, "Bechne ka daam", "Selling price"), value: rs(p.sellingPricePaise), tone: "green" },
+              { label: pick(lang, "Khareed daam", "Buying price"), value: rs(p.purchasePricePaise) },
+              { label: pick(lang, "Kam hone ki chetavni", "Reorder at"), value: qty(lang, p.minStock, p.unit as Unit) },
+            ],
+            link: { label: pick(lang, "Stock dekhiye", "View stock"), href: "/inventory" },
+          },
+        },
+      };
+    }
+    case "product_remove": {
+      await removeProduct(tx, a.productId);
+      return { resultId: a.productId, reply: { reply: pick(lang, `${done}${spoken(a.name)} stock list se hata diya.`, `${done}${spoken(a.name)} is off the stock list.`), card: { title: a.name, rows: [{ label: pick(lang, "Stock list", "Stock list"), value: pick(lang, "Hata diya", "Removed"), tone: "red" }], link: { label: pick(lang, "Stock dekhiye", "View stock"), href: "/inventory" } } } };
+    }
+    case "undo": {
+      let balance: number | null = null;
+      if (a.target === "sale") {
+        const bill = await cancelSale(tx, a.id);
+        if (bill.customerId) balance = await getCustomerBalance(tx, bill.customerId);
+      } else balance = (await removeLedgerEntry(tx, a.id)).balancePaise;
+      const balText = balance == null ? "" : balance < 0 ? pick(lang, ` ${a.customerName} ka ${rs(-balance)} advance hai.`, ` ${a.customerName} has ${rs(-balance)} in advance.`) : pick(lang, ` ${a.customerName} ka udhaar ab ${rs(balance)} hai.`, ` ${a.customerName}'s udhaar is now ${rs(balance)}.`);
+      return {
+        resultId: a.id,
+        reply: {
+          reply: pick(lang, `${done}Hata diya: ${a.what}.${balText}`, `${done}Taken back: ${a.what}.${balText}`),
+          card: {
+            title: pick(lang, "Entry hata di", "Entry removed"),
+            rows: [{ label: pick(lang, "Hataya", "Removed"), value: a.what, tone: "red" }, ...(balance != null ? [{ label: pick(lang, "Udhaar", "Udhaar"), value: balance < 0 ? `${rs(-balance)} advance` : rs(balance), tone: "amber" as const }] : [])],
+            link: a.customerId ? { label: pick(lang, "Khata dekhiye", "View khata"), href: `/customers/${a.customerId}` } : { label: pick(lang, "Bill dekhiye", "View sales"), href: "/sales" },
+          },
+        },
+      };
+    }
   }
 }
 
@@ -560,7 +824,7 @@ export async function savePending(action: Action): Promise<string> {
 
 const EXPIRES_MS = 15 * 60_000;
 
-const INTENT_OF: Record<Action["type"], IntentName> = { sale: "record_sale", credit: "record_credit", payment: "record_payment", stock_in: "add_stock", adjust: "adjust_stock", customer: "add_customer", product: "add_product" };
+const INTENT_OF: Record<Action["type"], IntentName> = { sale: "record_sale", credit: "record_credit", payment: "record_payment", stock_in: "add_stock", adjust: "adjust_stock", customer: "add_customer", product: "add_product", product_update: "update_product", product_remove: "remove_product", undo: "undo_entry" };
 
 /** What kind of entry is waiting (for reading a change to it: "tel bhi jodo"), or null if none. */
 export async function pendingIntent(id: string): Promise<IntentName | null> {

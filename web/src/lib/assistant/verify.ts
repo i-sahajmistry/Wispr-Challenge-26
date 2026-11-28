@@ -54,6 +54,22 @@ export function verifyEntry(intent: Intent, text: string, userText: string, cata
     }
   }
 
+  // Product changes: only numbers the owner said, and the product named even if the LLM left items empty.
+  let min_stock = intent.min_stock;
+  if (name === "update_product" || name === "remove_product") {
+    min_stock = name === "update_product" ? keep(intent.min_stock) : null;
+    if (!items.length) {
+      const named = rules.items[0] ?? (intent.products[0] ? { name: intent.products[0], quantity: null, unit: null, price_rupees: null, cost_rupees: null, total_rupees: null } : null);
+      if (named) items = [named];
+    }
+    items = items.slice(0, 1);
+    const ruled = rules.intent === "update_product" ? rules : null;
+    if (name === "update_product" && ruled && items[0] && items[0].price_rupees == null && items[0].cost_rupees == null && min_stock == null && !intent.new_name) {
+      items = [{ ...items[0], price_rupees: ruled.items[0]?.price_rupees ?? null, cost_rupees: ruled.items[0]?.cost_rupees ?? null }];
+      min_stock = ruled.min_stock;
+    }
+  }
+
   // The payment way said in this message wins ("haan, par UPI se tha" while a preview is open).
   if (name === "record_sale" || name === "record_payment" || name === "add_stock") {
     const said = /\b(upi|gpay|phonepe|paytm|online)\b/.test(t) ? "upi" : /\b(udhaa?r|udhar|khaate|khate|credit)\b/.test(t) ? "credit" : /\b(cash|nakad|naqad)\b/.test(t) ? "cash" : null;
@@ -69,5 +85,5 @@ export function verifyEntry(intent: Intent, text: string, userText: string, cata
     }
   }
 
-  return { ...intent, intent: name, items, paid_rupees: paid, stock_change, payment_method };
+  return { ...intent, intent: name, items, paid_rupees: paid, stock_change, payment_method, min_stock };
 }

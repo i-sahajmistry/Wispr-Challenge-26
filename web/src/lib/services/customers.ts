@@ -100,3 +100,25 @@ export async function recordPayment(
     return { entry, balancePaise: balance - input.amountPaise };
   });
 }
+
+/**
+ * Removes a khata line entered by mistake. Udhar from a bill cancels that whole bill (its items
+ * return to stock); a payment or correction line is simply removed.
+ */
+/** Why an udhaar can't be removed once the customer has paid it back: their payment would turn into an advance. */
+export const PAID_AFTER = "The customer has paid since this udhaar, so removing it would leave them in advance. Remove that payment first if it was also wrong.";
+
+export async function removeLedgerEntry(ex: Executor, entryId: string) {
+  return ex.transaction(async (tx) => {
+    const [entry] = await tx.select().from(customerLedger).where(eq(customerLedger.id, entryId)).for("update");
+    if (!entry) throw new ServiceError("not_found", "This entry was not found. It may already be removed.");
+    if (entry.type === "credit_sale" && entry.referenceId) {
+      const { cancelSale } = await import("@/lib/services/sales");
+      const bill = await cancelSale(tx, entry.referenceId);
+      return { kind: "bill" as const, amountPaise: entry.amountPaise, items: bill.items, balancePaise: await getCustomerBalance(tx, entry.customerId) };
+    }
+    await tx.delete(customerLedger).where(eq(customerLedger.id, entryId));
+    if (entry.type === "credit_sale" && (await getCustomerBalance(tx, entry.customerId)) < 0) throw new ServiceError("invalid", PAID_AFTER);
+    return { kind: entry.type === "repayment" ? ("payment" as const) : ("entry" as const), amountPaise: Math.abs(entry.amountPaise), items: 0, balancePaise: await getCustomerBalance(tx, entry.customerId) };
+  });
+}
