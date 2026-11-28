@@ -27,21 +27,21 @@ export type Card = {
 export type Option = { label: string; say: string };
 export type AssistantReply = { reply: string; card?: Card; options?: Option[] };
 
-type Lang = Intent["language"];
-const pick = (lang: Lang, hi: string, en: string) => (lang === "english" ? en : hi);
+export type Lang = Intent["language"];
+export const pick = (lang: Lang, hi: string, en: string) => (lang === "english" ? en : hi);
 
 /** Whole rupees read better aloud: ₹4,349 rather than ₹4,348.50. */
-const rs = (paise: number) => formatINR(Math.round(paise / 100) * 100);
+export const rs = (paise: number) => formatINR(Math.round(paise / 100) * 100);
 
-const count = (n: number) => n.toLocaleString("en-IN");
+export const count = (n: number) => n.toLocaleString("en-IN");
 /** Names read aloud without pack details in brackets: "Cheeni (loose)" → "Cheeni". */
-const spoken = (name: string) => name.replace(/\s*\(.*?\)/g, "").trim();
+export const spoken = (name: string) => name.replace(/\s*\(.*?\)/g, "").trim();
 
 const UNIT_HI: Record<string, string> = { kg: "kilo", litre: "litre", packet: "packet", piece: "piece", bottle: "bottle", dozen: "darjan" };
 const UNIT_EN: Record<string, [string, string]> = {
   kg: ["kg", "kg"], litre: ["litre", "litres"], packet: ["packet", "packets"], piece: ["piece", "pieces"], bottle: ["bottle", "bottles"], dozen: ["dozen", "dozen"],
 };
-function qty(lang: Lang, q: number, unit: string) {
+export function qty(lang: Lang, q: number, unit: string) {
   const n = Math.round(q * 1000) / 1000;
   const shown = n.toLocaleString("en-IN", { maximumFractionDigits: 3 });
   if (lang === "english") {
@@ -350,7 +350,7 @@ async function businessSummary(intent: Intent, now: Date): Promise<AssistantRepl
   };
 }
 
-const EXAMPLES: Option[] = [
+export const EXAMPLES: Option[] = [
   { label: "Aaj kitni sale hui?", say: "Aaj kitni sale hui?" },
   { label: "Kya khatam hone wala hai?", say: "Kya khatam hone wala hai?" },
   { label: "Kis kis ka udhaar baaki hai?", say: "Kis kis ka udhaar baaki hai?" },

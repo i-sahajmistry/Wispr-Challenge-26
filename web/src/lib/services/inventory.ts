@@ -91,3 +91,16 @@ export async function reduceStock(ex: Executor, input: { productId: string; quan
     moveStock(tx, { productId: input.productId, change: -input.quantity, reason: "adjustment", note: input.note ?? "Stock reduced" }),
   );
 }
+
+/** "Maggi asal mein 10 hai": set stock to a counted quantity (writes the difference as an adjustment). */
+export async function setStock(ex: Executor, input: { productId: string; quantity: number; note?: string }) {
+  const target = roundQty(input.quantity);
+  if (!Number.isFinite(target) || target < 0) throw new ServiceError("invalid", "Stock cannot be negative.");
+  return ex.transaction(async (tx) => {
+    const [row] = await tx.select({ quantity: products.quantity }).from(products).where(eq(products.id, input.productId)).for("update");
+    if (!row) throw new ServiceError("not_found", "Product not found.");
+    const change = roundQty(target - row.quantity);
+    if (change === 0) return target;
+    return moveStock(tx, { productId: input.productId, change, reason: "adjustment", note: input.note ?? "Stock counted" });
+  });
+}

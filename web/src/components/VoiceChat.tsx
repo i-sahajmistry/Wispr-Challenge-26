@@ -12,7 +12,9 @@ import { MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS } from "@/lib/limits";
 type Health = { speechInput: SpeechProvider; speechToText: string; llm: string; sarvamModel?: string };
 type Card = { title: string; rows: { label: string; value: string; tone?: "green" | "amber" | "red" }[]; link?: { label: string; href: string } };
 type Option = { label: string; say: string };
-type Message = { role: "user" | "assistant"; content: string; card?: Card; options?: Option[] };
+type PendingStatus = "waiting" | "confirmed" | "cancelled";
+type Message = { role: "user" | "assistant"; content: string; card?: Card; options?: Option[]; pending?: { id: string; status: PendingStatus } };
+type Reply = { reply: string; card?: Card; options?: Option[]; pending?: { id: string }; decided?: { id: string; status: PendingStatus | "unchanged" }; replaced?: string };
 
 const TONE_TEXT = { green: "text-brand-dark", amber: "text-warn", red: "text-danger" } as const;
 
@@ -77,25 +79,28 @@ export default function VoiceChat({ initialQuery, autoListen, task }: { initialQ
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, busy]);
 
-  const send = useCallback(
-    async (text: string) => {
-      const said = text.trim().slice(0, MAX_MESSAGE_CHARS);
-      if (!said) return;
+  // The entry preview still waiting for "haan" / "nahi", if any.
+  const waiting = messages.findLast((m) => m.pending?.status === "waiting")?.pending?.id ?? null;
+
+  /** Post a message (or a Confirm/Cancel tap) and show the reply. */
+  const exchange = useCallback(
+    async (said: string, request: (history: Message[]) => Promise<Response>) => {
       setError("");
       setDraft("");
       const history: Message[] = [...messages, { role: "user" as const, content: said }].slice(-MAX_HISTORY_MESSAGES);
       setMessages(history);
       setBusy(true);
       try {
-        const res = await fetch("/api/assistant", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...sarvam.headers },
-          // Only the words go back as context; cards and buttons stay in the browser.
-          body: JSON.stringify({ messages: history.map(({ role, content }) => ({ role, content })) }),
-        });
-        const data = await res.json();
+        const res = await request(history);
+        const data = (await res.json()) as Reply & { error?: string };
         if (!res.ok) throw new Error(data.error || "Could not get a reply.");
-        setMessages((m) => [...m, { role: "assistant", content: data.reply, card: data.card, options: data.options }]);
+        const settled = (id: string | undefined, status: PendingStatus) => (m: Message) => (id && m.pending?.id === id ? { ...m, pending: { id, status } } : m);
+        setMessages((m) => [
+          ...m
+            .map(settled(data.decided?.id, data.decided?.status === "unchanged" ? "waiting" : (data.decided?.status ?? "waiting")))
+            .map(settled(data.replaced, "cancelled")),
+          { role: "assistant", content: data.reply, card: data.card, options: data.options, pending: data.pending ? { id: data.pending.id, status: "waiting" } : undefined },
+        ]);
         if (readAloud && canSpeak()) {
           setSpeaking(true);
           speak(data.reply, lang, () => setSpeaking(false));
@@ -106,8 +111,35 @@ export default function VoiceChat({ initialQuery, autoListen, task }: { initialQ
         setBusy(false);
       }
     },
-    [messages, sarvam.headers, readAloud, lang],
+    [messages, readAloud, lang],
   );
+
+  const send = useCallback(
+    async (text: string) => {
+      const said = text.trim().slice(0, MAX_MESSAGE_CHARS);
+      if (!said) return;
+      await exchange(said, (history) =>
+        fetch("/api/assistant", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...sarvam.headers },
+          // Only the words go back as context; cards and buttons stay in the browser.
+          body: JSON.stringify({ messages: history.map(({ role, content }) => ({ role, content })), pendingId: waiting }),
+        }),
+      );
+    },
+    [exchange, sarvam.headers, waiting],
+  );
+
+  const decide = (id: string, decision: "confirm" | "cancel") => {
+    stopSpeaking();
+    void exchange(decision === "confirm" ? "Haan, save karo" : "Cancel", () =>
+      fetch("/api/assistant/decide", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, decision, language: lang === "en-IN" ? "english" : "hinglish" }),
+      }),
+    );
+  };
 
   const voice = useVoiceInput({
     // With the visitor's own Sarvam key, audio always goes to the server for Sarvam to transcribe.
@@ -238,6 +270,34 @@ export default function VoiceChat({ initialQuery, autoListen, task }: { initialQ
                 {m.content}
               </p>
               {m.card && <AnswerCard card={m.card} />}
+              {m.pending?.status === "waiting" && m.pending.id === waiting && (
+                <div className="flex w-full max-w-md flex-col gap-2 self-start">
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={processing}
+                      onClick={() => decide(m.pending!.id, "confirm")}
+                      className="min-h-14 flex-1 rounded-xl bg-brand px-5 text-lg font-bold text-white hover:bg-brand-dark disabled:opacity-60"
+                    >
+                      ✓ Save karo
+                    </button>
+                    <button
+                      type="button"
+                      disabled={processing}
+                      onClick={() => decide(m.pending!.id, "cancel")}
+                      className="min-h-14 rounded-xl border border-line bg-card px-5 text-lg font-semibold hover:border-danger hover:text-danger disabled:opacity-60"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  <p className="text-base text-muted">Kuch galat hai? Sahi baat boliye, jaise “nahi, 3 kilo”.</p>
+                </div>
+              )}
+              {m.pending && m.pending.status !== "waiting" && (
+                <p className={`self-start text-base font-semibold ${m.pending.status === "confirmed" ? "text-brand-dark" : "text-faint"}`}>
+                  {m.pending.status === "confirmed" ? "✓ Saved" : "Not saved"}
+                </p>
+              )}
               {m.options && i === messages.length - 1 && (
                 <div className="flex flex-wrap gap-2">
                   {m.options.map((o) => (

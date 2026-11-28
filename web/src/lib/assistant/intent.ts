@@ -3,6 +3,7 @@ import { z } from "zod";
 import { generateJson, type ChatMessage } from "@/lib/llm";
 import type { Providers } from "@/lib/providers";
 import { istDate } from "@/lib/time";
+import { findMentions, type Catalog } from "./resolve";
 import { hasPhrase, normalize } from "./text";
 
 // What the shop owner wants, as a small flat object. The LLM only fills this in: it never sees
@@ -29,6 +30,9 @@ export const INTENTS = [
   "forecast_revenue",
   "stock_runout",
   "restock_suggestions",
+  // Answers to a preview card ("haan, save karo" / "nahi, rehne do")
+  "confirm",
+  "cancel",
   // Other
   "greeting",
   "help",
@@ -38,6 +42,21 @@ export type IntentName = (typeof INTENTS)[number];
 
 export const PERIODS = ["today", "yesterday", "this_week", "last_week", "this_month", "last_month", "date"] as const;
 export type Period = (typeof PERIODS)[number];
+
+/** One line of an entry, as said. Numbers are plain numbers ("dhai" → 2.5); null when not said. */
+export const ItemSchema = z.object({
+  name: z.string(),
+  quantity: z.number().nullable(),
+  /** The unit as said: kg, gram, litre, ml, packet, piece, bottle, dozen. */
+  unit: z.string().nullable(),
+  /** Selling price per unit, if said (sales, new products). */
+  price_rupees: z.number().nullable(),
+  /** Buying price per unit, if said (stock coming in, new products). */
+  cost_rupees: z.number().nullable(),
+  /** Money for this whole line, if said ("20 ka chawal", "900 ki cheeni aayi"). */
+  total_rupees: z.number().nullable(),
+});
+export type Item = z.infer<typeof ItemSchema>;
 
 export const IntentSchema = z.object({
   intent: z.enum(INTENTS),
@@ -51,10 +70,22 @@ export const IntentSchema = z.object({
   date: z.string().nullable(),
   /** The period to compare against, for compare_periods (null = the one just before). */
   compare_to: z.enum(PERIODS).nullable(),
+  /** Entries (record_sale, add_stock, adjust_stock, add_product): the lines, as said. */
+  items: z.array(ItemSchema),
+  /** A lump sum: udhaar amount, payment received, or a bill total said without items. */
+  amount_rupees: z.number().nullable(),
+  /** Money paid now when only part was paid ("500 diye, baaki udhaar"). */
+  paid_rupees: z.number().nullable(),
+  /** cash / upi (online, GPay, PhonePe, Paytm) / credit (udhaar, khaate mein, baad mein). */
+  payment_method: z.enum(["cash", "upi", "credit"]).nullable(),
+  supplier: z.string().nullable(),
+  phone: z.string().nullable(),
+  /** adjust_stock: reduce ("toot gaye", "kharab"), increase, or set ("asal mein 10 hai"). */
+  stock_change: z.enum(["reduce", "increase", "set"]).nullable(),
 });
 export type Intent = z.infer<typeof IntentSchema>;
 
-function systemPrompt(today: string) {
+export function systemPrompt(today: string) {
   const weekday = new Date(`${today}T12:00:00Z`).toLocaleDateString("en-IN", { weekday: "long" });
   return `You read one message from the owner of a small Indian kirana shop and say what they want, as JSON.
 The message comes from speech recognition (Hindi, Hinglish or English; Hindi may be in Devanagari) and can have small mistakes.
@@ -71,8 +102,8 @@ Intents:
 - check_balance: one customer's udhaar (credit balance). "Sunita ka kitna udhaar hai?", "Mohan ne kitna dena hai?"
 - pending_udhar: all pending udhaar / who owes money. "Kis kis ka udhaar baaki hai?", "Total udhaar kitna hai?"
 - business_summary: overall status. "Dukaan ka haal batao", "Aaj ka summary"
-- record_sale: something was sold. "2 kilo chawal aur ek Maggi becha", "Sunita ko 500 ka saamaan udhaar diya" (items on credit is still record_sale)
-- record_credit: lump-sum udhaar without items. "Ramesh ke khaate mein 300 likh do"
+- record_sale: items were sold. "2 kilo chawal aur ek Maggi becha", "Sunita ko 2 Parle-G udhaar diye" (items on credit is still record_sale; with part paid now: payment_method "credit" and paid_rupees, e.g. "2 kilo cheeni, 50 diye baaki udhaar")
+- record_credit: udhaar for an amount, without naming items. "Ramesh ke khaate mein 300 likh do", "Sunita ko 500 ka saamaan udhaar diya"
 - record_payment: a customer paid back udhaar. "Deepak ne 200 rupaye diye", "Sunita ne udhaar chuka diya"
 - add_stock: goods came in from a supplier. "20 kilo cheeni aayi", "Sharma se 50 Parle-G aaye"
 - adjust_stock: correct stock (damaged, counted). "2 ande toot gaye", "Maggi asal mein 10 hai"
@@ -80,6 +111,9 @@ Intents:
 - forecast_revenue: future sales. "Is mahine kitni sale hogi?", "Agle hafte ka andaaza"
 - stock_runout: when a product will run out. "Cheeni kab khatam hogi?"
 - restock_suggestions: what to order. "Kya mangwana hai?", "Sharma ko kya order karun?"
+- confirm: yes to the entry the assistant just showed ("haan", "theek hai, save karo", "sahi hai"). cancel: no ("nahi", "rehne do", "cancel").
+  Anything that changes the entry ("tel bhi jodo", "3 nahi 2 kilo", "UPI se tha") is NOT confirm: output the full corrected entry (e.g. record_sale with every item).
+  A correction instead ("nahi, 3 kilo", "UPI se tha") is the same entry intent again with the full corrected details.
 - greeting: hello / namaste / thanks. help: what can you do. unsupported: anything else.
 
 Fields:
@@ -89,7 +123,16 @@ Fields:
 - period: today / yesterday ("kal" when asking about the past) / this_week ("is hafte") / last_week ("pichhle hafte")
   / this_month ("is mahine") / last_month ("pichhle mahine") / date (a specific day, then fill date as YYYY-MM-DD, never in the future).
   null if not said (the app then uses today).
-- compare_to: for compare_periods, the other period if said, else null.`;
+- compare_to: for compare_periods, the other period if said, else null.
+- items (entries only; empty for questions): one per product said, with name in Roman letters, quantity as a number
+  ("ek" 1, "do" 2, "aadha" 0.5, "dedh" 1.5, "dhai" 2.5, "sava do" 2.25, "ek darjan" → quantity 1, unit "dozen"), unit as said, and prices only if said.
+  For stock coming in, a per-unit buying price goes in cost_rupees and an amount for the whole line in total_rupees.
+  For add_product: name, unit, price_rupees (selling), cost_rupees (buying) and quantity (opening stock) if said.
+  Never work out prices or totals yourself: leave a price null unless the owner said it.
+- amount_rupees: for record_credit and record_payment, the amount. paid_rupees: only if the owner said part was paid now ("200 diye, baaki udhaar").
+- payment_method: only if said, else null ("udhaar pe/mein diya", "khaate mein likho" on a sale → "credit"). supplier: supplier or company name for add_stock, else null.
+- customer: also the person a sale or udhaar is for ("Sunita ko …" → "Sunita"), or the name for add_customer.
+- stock_change: adjust_stock only.`;
 }
 
 /** Ask the LLM what the latest message means, with a few earlier messages for context. */
@@ -112,10 +155,68 @@ const PERIOD_WORDS: [Period, string[]][] = [
   ["today", ["aaj", "aj", "today", "abhi tak"]],
 ];
 
-/** Guess the intent from keywords. `knownProducts` / `knownCustomers` are names found in the text. */
-export function parseWithRules(text: string, found: { products: string[]; customer: string | null }): Intent {
-  const t = normalize(text);
-  const english = !/[ऀ-ॿ]/.test(text) && !any(t, ["hai", "ka", "ki", "ke", "kitna", "kitni", "kya", "aaj", "kal", "batao", "dikhao"]);
+const NUM_WORDS: Record<string, number> = {
+  ek: 1, ik: 1, do: 2, teen: 3, tin: 3, char: 4, chaar: 4, paanch: 5, panch: 5, chhe: 6, chhah: 6, saat: 7, aath: 8, nau: 9, das: 10,
+  gyarah: 11, barah: 12, pandrah: 15, bees: 20, pachees: 25, tees: 30, chalis: 40, pachas: 50, sau: 100,
+  aadha: 0.5, adha: 0.5, aadhi: 0.5, dedh: 1.5, derh: 1.5, dhai: 2.5, dhaai: 2.5,
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, twenty: 20, half: 0.5,
+};
+const UNIT_WORDS: Record<string, string> = {
+  kilo: "kg", kg: "kg", kgs: "kg", kilogram: "kg", gram: "gram", grams: "gram", gm: "gram", g: "gram",
+  litre: "litre", liter: "litre", ltr: "litre", l: "litre", ml: "ml",
+  packet: "packet", packets: "packet", paket: "packet", pack: "packet", piece: "piece", pieces: "piece", pc: "piece",
+  bottle: "bottle", bottles: "bottle", botal: "bottle", darjan: "dozen", dozen: "dozen", dajan: "dozen",
+};
+const MONEY_AFTER = ["rupaye", "rupay", "rupees", "rupee", "rupiya", "rs", "ka", "ki", "ke"];
+const NOT_NAMES = new Set(["maine", "humne", "usne", "unhone", "aaj", "kal", "saamaan", "saman", "sab", "kisi", "customer", "isko", "usko", "mujhe", "hamein", "unko", "inko"]);
+
+function numberOf(token: string | undefined): number | null {
+  if (!token) return null;
+  const m = token.match(/^(\d+)(?:point(\d+))?$/);
+  if (m) return Number(m[2] ? `${m[1]}.${m[2]}` : m[1]);
+  return NUM_WORDS[token] ?? null;
+}
+
+/** Quantity and unit said next to a product name: "2 kilo chawal", "aadha kilo cheeni", "maggi 3 packet". */
+function quantityNear(tokens: string[], start: number, end: number): { quantity: number | null; unit: string | null; used: number[] } {
+  const before = tokens.slice(Math.max(0, start - 3), start);
+  for (let i = before.length - 1; i >= 0; i--) {
+    const q = numberOf(before[i]);
+    if (q === null) continue;
+    const unit = UNIT_WORDS[before[i + 1] ?? ""] ?? null;
+    if (i + 1 < before.length && !unit) continue; // a number not directly before the name (or its unit)
+    return { quantity: q, unit, used: [start - before.length + i] };
+  }
+  const q = numberOf(tokens[end]);
+  if (q !== null) return { quantity: q, unit: UNIT_WORDS[tokens[end + 1] ?? ""] ?? null, used: [end] };
+  return { quantity: null, unit: null, used: [] };
+}
+
+/**
+ * Whether a number the LLM filled in was actually said. The LLM sometimes works out prices or
+ * totals itself; those must come from the shop's price list, not its arithmetic. Spoken compound
+ * numbers ("dhai sau", "paanch hazaar") are trusted, since they don't appear as single tokens.
+ */
+export function wasSaid(n: number, userText: string): boolean {
+  if (/\b(sau|so|hazaar|hazar|hajar|hundred|thousand|lakh)\b/i.test(userText)) return true;
+  return numbersIn(userText).includes(n);
+}
+
+/** Every number in a message, in digits or words ("2", "1.5", "do", "dhai"). */
+export function numbersIn(text: string): number[] {
+  const t = normalize(text.replace(/(\d),(?=\d{3}\b)/g, "$1").replace(/(\d)\.(\d)/g, "$1point$2"));
+  return t.split(" ").map(numberOf).filter((n): n is number => n !== null);
+}
+
+export type Mention = { name: string; key: string };
+
+/** Guess the intent and entry details from keywords and the names found in the text. */
+export function parseWithRules(text: string, found: { products: Mention[]; customer: string | null; supplier: string | null }): Intent {
+  // Keep decimals and "₹500" through normalisation: "2.5" → "2point5", "₹500" → "rs 500", "1,500" → "1500".
+  const prepared = text.replace(/(\d),(?=\d{3}\b)/g, "$1").replace(/(\d)\.(\d)/g, "$1point$2").replace(/₹\s*/g, " rs ");
+  const t = normalize(prepared);
+  const tokens = t.split(" ");
+  const english = !/[ऀ-ॿ]/.test(text) && !any(t, ["hai", "ka", "ki", "ke", "kitna", "kitni", "kya", "aaj", "kal", "batao", "dikhao", "diya", "diye", "becha", "aaya", "aayi", "se", "ek", "do", "aur", "mein", "ko", "ne", "udhaar", "udhar", "baaki", "nahi", "haan"]);
   // Periods in the order they were said. "Pichhle hafte" is taken out before looking for a plain
   // "hafte", so it isn't also read as "this week".
   let rest = ` ${t} `;
@@ -127,20 +228,64 @@ export function parseWithRules(text: string, found: { products: string[]; custom
     rest = rest.replace(` ${word} `, ` ${"_".repeat(word.length)} `);
   }
   const periods = said.sort((a, b) => a.at - b.at).map((s) => s.period);
-  const base: Intent = { intent: "unsupported", language: english ? "english" : "hinglish", products: found.products, customer: found.customer, period: periods[0] ?? null, date: null, compare_to: periods[1] ?? null };
 
-  const sold = any(t, ["becha", "bech", "beche", "bechi", "sold", "bika", "biki"]);
-  const came = any(t, ["aaya", "aayi", "aaye", "aya", "ayi", "aye", "mangaya", "received", "arrived", "kharida"]);
-  const paid = any(t, ["chuka", "chukaya", "lautaya", "wapas", "paid", "payment", "jama"]);
+  // Entry lines: each product with the quantity said next to it.
+  const used = new Set<number>();
+  const items: Item[] = found.products.map((m) => {
+    const keyTokens = m.key.split(" ");
+    const start = tokens.findIndex((_, i) => keyTokens.every((k, j) => tokens[i + j] === k));
+    const near = start >= 0 ? quantityNear(tokens, start, start + keyTokens.length) : { quantity: null, unit: null, used: [] };
+    near.used.forEach((i) => used.add(i));
+    return { name: m.name, quantity: near.quantity, unit: near.unit, price_rupees: null, cost_rupees: null, total_rupees: null };
+  });
+  // Money: a number followed by "rupaye"/"ka", or after "rs", that wasn't a quantity.
+  const amounts: number[] = [];
+  tokens.forEach((tok, i) => {
+    const n = numberOf(tok);
+    if (n === null || used.has(i) || n < 1) return;
+    if (MONEY_AFTER.includes(tokens[i + 1] ?? "") || tokens[i - 1] === "rs" || (!items.length && /^\d+$/.test(tok))) amounts.push(n);
+  });
+  // A name we don't know yet, from "<Name> ko …" / "<Name> ne …" / "<Name> ke khaate".
+  let customer = found.customer;
+  if (!customer) {
+    const i = tokens.findIndex((tok, n) => n > 0 && ["ko", "ne", "ka", "ke"].includes(tok) && /^[a-z]{3,}$/.test(tokens[n - 1]) && !NOT_NAMES.has(tokens[n - 1]) && numberOf(tokens[n - 1]) === null);
+    const candidate = i > 0 ? tokens[i - 1] : null;
+    if (candidate && !found.products.some((m) => m.key.split(" ").includes(candidate))) customer = candidate.charAt(0).toUpperCase() + candidate.slice(1);
+  }
+  const payment_method: Intent["payment_method"] = any(t, ["upi", "online", "gpay", "google pay", "phonepe", "phone pe", "paytm"])
+    ? "upi"
+    : any(t, ["udhaar", "udhar", "credit", "khaate", "khate", "baad mein"])
+      ? "credit"
+      : any(t, ["cash", "nakad", "nagad"])
+        ? "cash"
+        : null;
+
+  const base: Intent = {
+    intent: "unsupported", language: english ? "english" : "hinglish", products: found.products.map((m) => m.name), customer: found.customer,
+    period: periods[0] ?? null, date: null, compare_to: periods[1] ?? null,
+    items: [], amount_rupees: null, paid_rupees: null, payment_method: null, supplier: null, phone: null, stock_change: null,
+  };
+  const entry = { items, amount_rupees: amounts[0] ?? null, payment_method, customer, supplier: found.supplier, phone: t.match(/\b[6-9]\d{9}\b/)?.[0] ?? null };
+
+  const sold = any(t, ["becha", "bech", "beche", "bechi", "bech diya", "sold", "bika", "biki", "liya", "liye", "le gaye", "le gayi"]);
+  const came = any(t, ["aaya", "aayi", "aaye", "aya", "ayi", "aye", "mangaya", "received", "arrived", "kharida", "kharide", "add karo", "jodo"]);
+  const paid = any(t, ["chuka", "chukaya", "chuka diya", "lautaya", "wapas", "paid", "payment", "jama", "diye", "diya", "de diye", "de gaye", "de gayi"]);
   const udhar = any(t, ["udhaar", "udhar", "udhari", "baaki", "baki", "bakaya", "credit", "owe", "owes", "khata", "khaate", "dena"]);
   const question = any(t, ["kitna", "kitni", "kitne", "kya", "how", "what", "kaun", "kis", "batao", "dikhao", "show", "tell", "kab"]);
 
   if (any(t, ["kab khatam", "run out", "khatam hoga", "khatam hogi"])) return { ...base, intent: "stock_runout" };
   if (any(t, ["mangwana", "mangwaun", "order karun", "order karna", "kya order", "what to order", "reorder"])) return { ...base, intent: "restock_suggestions" };
   if (any(t, ["hogi", "hoga", "andaaza", "andaza", "forecast", "predict", "will be", "next week", "agle"])) return { ...base, intent: "forecast_revenue" };
-  if (!question && sold) return { ...base, intent: "record_sale" };
-  if (!question && paid && found.customer) return { ...base, intent: "record_payment" };
-  if (!question && came && found.products.length) return { ...base, intent: "add_stock" };
+  if (!question) {
+    if (any(t, ["naya customer", "new customer", "customer jodo", "customer add", "add customer", "customer banao"])) return { ...base, ...entry, intent: "add_customer" };
+    if (any(t, ["naya product", "naya saamaan", "naya saman", "new product", "product jodo", "add product"])) return { ...base, ...entry, intent: "add_product" };
+    if (items.length && any(t, ["toot", "tut", "toota", "tute", "toot gaye", "kharab", "damage", "damaged", "expire", "phat", "gir"])) return { ...base, ...entry, intent: "adjust_stock", stock_change: "reduce" };
+    if (items.length && any(t, ["asal mein", "asal me", "actually", "gin", "ginti", "count"])) return { ...base, ...entry, intent: "adjust_stock", stock_change: "set" };
+    if (items.length && came && !sold) return { ...base, ...entry, intent: "add_stock" };
+    if (items.length && (sold || payment_method)) return { ...base, ...entry, intent: "record_sale" };
+    if (!items.length && customer && hasPhrase(t, "ne") && paid && !any(t, ["udhaar liya", "udhar liya", "saamaan liya"])) return { ...base, ...entry, intent: "record_payment" };
+    if (!items.length && customer && amounts.length && (udhar || sold)) return { ...base, ...entry, intent: "record_credit" };
+  }
   if (udhar) return { ...base, intent: found.customer ? "check_balance" : "pending_udhar" };
   if (any(t, ["kam", "low", "khatam", "running out", "kam hai", "kam hain"]) && !found.products.length) return { ...base, intent: "low_stock" };
   if (found.products.length || any(t, ["stock", "bacha", "bachi", "bache", "left"])) return { ...base, intent: found.products.length ? "check_stock" : "low_stock" };
@@ -154,4 +299,36 @@ export function parseWithRules(text: string, found: { products: string[]; custom
   if (any(t, ["namaste", "namaskar", "hello", "hi", "hey", "thanks", "thank you", "dhanyavaad", "shukriya"])) return { ...base, intent: "greeting" };
   if (any(t, ["help", "madad", "kya kar sakte", "what can you"])) return { ...base, intent: "help" };
   return base;
+}
+
+/** The keyword parser with names looked up in the shop's catalog. */
+export function parseTextWithRules(text: string, catalog: Catalog): Intent {
+  return parseWithRules(text, {
+    products: findMentions(text, catalog.products).map((m) => ({ name: m.entry.name, key: m.key })),
+    customer: findMentions(text, catalog.customers)[0]?.entry.name ?? null,
+    supplier: findMentions(text, catalog.suppliers)[0]?.entry.name ?? null,
+  });
+}
+
+/** Short yes/no answers to a preview card, recognised without the LLM. */
+// A bare yes or no, in any mix of these words ("haan ji, save kar do", "nahi rehne do"). A message
+// with anything else in it ("nahi, 3 kilo") is a correction and goes to the parser.
+const YES_STRONG = new Set(["haan", "han", "ha", "haa", "ji", "yes", "ok", "okay", "theek", "thik", "sahi", "save", "confirm", "done", "chalega", "bilkul", "pakka", "kardo"]);
+const YES_FILL = new Set(["hai", "kar", "karo", "do", "de", "dijiye", "kijiye", "please", "plz", "it", "bhai", "ho", "gaya", "lo", "lijiye", "le", "dena", "kariye", "na"]);
+const NO_STRONG = new Set(["nahi", "nahin", "na", "no", "cancel", "mat", "rehne", "rahne", "chhodo", "chodo", "galat"]);
+const NO_FILL = new Set(["hai", "karo", "do", "dijiye", "chahiye", "please", "it", "bhai", "ji"]);
+
+/** A yes word and no numbers: an LLM "confirm" is only trusted for messages like this. */
+export function soundsLikeYes(text: string): boolean {
+  const words = normalize(text).split(" ");
+  return words.some((w) => YES_STRONG.has(w)) && numbersIn(text).length === 0;
+}
+
+export function quickAnswer(text: string): "confirm" | "cancel" | null {
+  const words = normalize(text).split(" ").filter(Boolean);
+  if (!words.length || words.length > 6) return null;
+  const only = (strong: Set<string>, fill: Set<string>) => words.some((w) => strong.has(w)) && words.every((w) => strong.has(w) || fill.has(w));
+  if (only(NO_STRONG, NO_FILL)) return "cancel";
+  if (only(YES_STRONG, YES_FILL)) return "confirm";
+  return null;
 }

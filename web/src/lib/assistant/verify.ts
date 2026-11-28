@@ -1,0 +1,73 @@
+import { numbersIn, parseTextWithRules, wasSaid, type Intent } from "./intent";
+import { resolve, type Catalog } from "./resolve";
+import { normalize } from "./text";
+
+// The LLM reads entries well but not perfectly. Before an entry is drafted, this repairs what it
+// tends to get wrong, using the words actually said: numbers it worked out itself are dropped (the
+// shop's prices are used instead), items or quantities it missed are taken from the keyword parser,
+// and "100 diye, baaki udhaar" with items becomes a part-paid sale.
+
+const ITEM_INTENTS = ["record_sale", "add_stock", "adjust_stock"];
+/** "tel hata do": the owner is removing an item, so the keyword parser must not add it back. */
+const REMOVING = /\b(hata|hatao|hata do|nikal|nikalo|remove|mat|nahi chahiye|cancel)\b/;
+/** "100 diye" / "200 rupaye mile": money paid now. */
+const PAID_NOW = /\b(\d+(?:point\d+)?) (?:rupaye |rupay |rupees |rs )?(diye|diya|de diye|mile|mila|paid|jama)\b/;
+
+export function verifyEntry(intent: Intent, text: string, userText: string, catalog: Catalog): Intent {
+  const keep = (n: number | null) => (n != null && wasSaid(n, userText) ? n : null);
+  let items = intent.items.map((i) => ({ ...i, price_rupees: keep(i.price_rupees), cost_rupees: keep(i.cost_rupees), total_rupees: keep(i.total_rupees) }));
+  let { stock_change, payment_method } = intent;
+  let name = intent.intent;
+  let paid = keep(intent.paid_rupees);
+  const rules = parseTextWithRules(text, catalog);
+  const t = normalize(text.replace(/(\d)\.(\d)/g, "$1point$2"));
+
+  // Items on udhaar are a sale, not a plain udhaar amount.
+  if (name === "record_credit" && items.length) {
+    name = "record_sale";
+    payment_method = "credit";
+  }
+
+  if (ITEM_INTENTS.includes(name)) {
+    if (!items.length) {
+      items = rules.items;
+      if (name === "adjust_stock") stock_change = rules.stock_change ?? stock_change;
+    } else {
+      const productOf = (n: string) => {
+        const m = resolve(n, catalog.products);
+        return m.status === "found" ? m.entry.name : null;
+      };
+      // Quantities the LLM left out, when the keyword parser heard them.
+      items = items.map((i) => {
+        if (i.quantity != null || i.total_rupees != null) return i;
+        const same = rules.items.find((r) => r.name === productOf(i.name));
+        return same?.quantity != null ? { ...i, quantity: same.quantity, unit: same.unit } : i;
+      });
+      // Products said word for word in this message that the LLM dropped.
+      if (!REMOVING.test(t)) {
+        const have = new Set(items.map((i) => productOf(i.name)));
+        items = [...items, ...rules.items.filter((r) => !have.has(r.name))];
+      }
+      // "Maggi asal mein 30 hai": one item, one number in the sentence.
+      const numbers = numbersIn(text);
+      if (name === "adjust_stock" && items.length === 1 && items[0].quantity == null && numbers.length === 1) items = [{ ...items[0], quantity: numbers[0] }];
+    }
+  }
+
+  // The payment way said in this message wins ("haan, par UPI se tha" while a preview is open).
+  if (name === "record_sale" || name === "record_payment") {
+    const said = /\b(upi|gpay|phonepe|paytm|online)\b/.test(t) ? "upi" : /\b(udhaa?r|udhar|khaate|khate|credit)\b/.test(t) ? "credit" : /\b(cash|nakad|naqad)\b/.test(t) ? "cash" : null;
+    if (said && !(name === "record_payment" && said === "credit")) payment_method = said;
+  }
+
+  // A sale on udhaar where part was paid now: "100 diye, baaki Mohan ke khaate mein".
+  if (name === "record_sale" && paid == null && (payment_method === "credit" || /\bbaaki|baki\b/.test(t))) {
+    const m = t.match(PAID_NOW);
+    if (m) {
+      paid = Number(m[1].replace("point", "."));
+      payment_method = "credit";
+    }
+  }
+
+  return { ...intent, intent: name, items, paid_rupees: paid, stock_change, payment_method };
+}

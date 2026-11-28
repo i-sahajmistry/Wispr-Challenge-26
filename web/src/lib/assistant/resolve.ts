@@ -6,16 +6,17 @@ import { hasPhrase, matchScore, normalize } from "./text";
 // Matches names as spoken ("cheeni", "चीनी", "Mohan") to products and customers in the database.
 
 export type CatalogEntry = { id: string; name: string; keys: string[] };
-export type Catalog = { products: CatalogEntry[]; customers: CatalogEntry[] };
+export type Catalog = { products: CatalogEntry[]; customers: CatalogEntry[]; suppliers: CatalogEntry[] };
 
 /** Names and aliases of active products and all customers, normalized for matching. */
 export async function loadCatalog(): Promise<Catalog> {
   const db = await getDb();
-  const [products, customers] = await Promise.all([
+  const [products, customers, suppliers] = await Promise.all([
     db.select({ id: schema.products.id, name: schema.products.name, aliases: schema.products.aliases }).from(schema.products).where(eq(schema.products.isActive, true)),
     db.select({ id: schema.customers.id, name: schema.customers.name, aliases: schema.customers.aliases }).from(schema.customers),
+    db.select({ id: schema.suppliers.id, name: schema.suppliers.name }).from(schema.suppliers),
   ]);
-  return { products: products.map(productEntry), customers: customers.map(customerEntry) };
+  return { products: products.map(productEntry), customers: customers.map(customerEntry), suppliers: suppliers.map(supplierEntry) };
 }
 
 type Row = { id: string; name: string; aliases: string[] | null };
@@ -28,6 +29,8 @@ const entry = (r: Row, extra: string[] = []): CatalogEntry => ({
 export const productEntry = (r: Row) => entry(r);
 /** A customer's first name alone is a key too ("Sunita" → Sunita Verma). */
 export const customerEntry = (r: Row) => entry(r, [r.name.split(" ")[0]]);
+/** Suppliers are usually called by their first word ("Sharma", "Agarwal", "Amul"). */
+export const supplierEntry = (r: { id: string; name: string }) => entry({ ...r, aliases: [] }, [r.name.split(" ")[0], r.name.replace(/\(.*?\)/g, "")]);
 
 export type Match =
   | { status: "found"; entry: CatalogEntry }
@@ -52,17 +55,23 @@ export function resolve(spoken: string, entries: CatalogEntry[]): Match {
 
 /**
  * Names that appear word-for-word in a sentence (used by the keyword fallback, which has no LLM to
- * pull names out). Longer matches win, so "sarson ka tel" doesn't also count as plain "tel".
+ * pull names out), with the words that matched. Longer matches win, so "sarson ka tel" doesn't also
+ * count as plain "tel".
  */
-export function findMentions(text: string, entries: CatalogEntry[]): CatalogEntry[] {
+// Names that are also everyday words ("diya" the clay lamp, "diya" = gave). The keyword parser can't
+// tell them apart, so it never takes them as names; the LLM, which reads the whole sentence, can.
+const EVERYDAY_WORDS = new Set(["diya", "diye", "di", "liya", "liye", "lena", "dena", "kal", "aaj", "sab", "ek", "do"]);
+
+export function findMentions(text: string, entries: CatalogEntry[]): { entry: CatalogEntry; key: string }[] {
   const t = normalize(text);
   const hits: { entry: CatalogEntry; key: string }[] = [];
   for (const entry of entries) {
-    const key = entry.keys.filter((k) => k.length >= 3 && hasPhrase(t, k)).sort((a, b) => b.length - a.length)[0];
+    const key = entry.keys.filter((k) => k.length >= 3 && !EVERYDAY_WORDS.has(k) && hasPhrase(t, k)).sort((a, b) => b.length - a.length)[0];
     if (key) hits.push({ entry, key });
   }
   hits.sort((a, b) => b.key.length - a.key.length);
   const kept: typeof hits = [];
   for (const h of hits) if (!kept.some((k) => hasPhrase(k.key, h.key))) kept.push(h);
-  return kept.map((h) => h.entry);
+  // Back in the order they were said.
+  return kept.sort((a, b) => ` ${t} `.indexOf(` ${a.key} `) - ` ${t} `.indexOf(` ${b.key} `));
 }
