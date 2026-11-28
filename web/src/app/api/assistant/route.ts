@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { answer, pick, type Lang } from "@/lib/assistant/answer";
 import { WRITE_INTENTS, decidePending, draftEntry, pendingIntent, savePending } from "@/lib/assistant/entries";
-import { parseTextWithRules, parseWithLlm, quickAnswer, soundsLikeYes, type Intent } from "@/lib/assistant/intent";
+import { RECENT_MESSAGES, parseTextWithRules, parseWithLlm, quickAnswer, soundsLikeYes, summarizeConversation, type Intent } from "@/lib/assistant/intent";
 import { loadCatalog } from "@/lib/assistant/resolve";
 import { verifyEntry } from "@/lib/assistant/verify";
 import { MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS } from "@/lib/limits";
@@ -21,6 +21,10 @@ const Body = z.object({
     .max(MAX_HISTORY_MESSAGES),
   /** The entry preview on screen, if any: "haan"/"nahi" in the next message answers it. */
   pendingId: z.string().max(64).nullish(),
+  /** A summary of the messages before these, from an earlier reply's `memory`. */
+  summary: z.string().max(1000).nullish(),
+  /** Which of several same-named customers a "Nahi, Rahul Sharma" button picked. */
+  customerId: z.string().uuid().nullish(),
 });
 
 const langOf = (text: string): Lang => (/[\u0900-\u097F]/.test(text) || /\b(hai|haan|nahi|karo|kitna|ko|ka|ki)\b/i.test(text) ? "hinglish" : "english");
@@ -31,7 +35,7 @@ export async function POST(request: Request) {
 
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: "Please say or type something (up to 2000 characters)." }, { status: 400 });
-  const { messages, pendingId } = parsed.data;
+  const { messages, pendingId, summary, customerId } = parsed.data;
   const last = messages[messages.length - 1];
   if (last.role !== "user") return Response.json({ error: "The last message must be yours." }, { status: 400 });
 
@@ -61,14 +65,29 @@ export async function POST(request: Request) {
   const catalog = await loadCatalog();
   const providers = providersFor(request);
 
+  // Messages older than the recent window are folded into the running summary, alongside the
+  // intent call so the reply isn't slower. The browser sends the summary back next time.
+  const older = messages.slice(0, -RECENT_MESSAGES);
+  const folding =
+    providers.llm !== "demo" && older.length
+      ? summarizeConversation(providers, summary, older).then(
+          (text) => ({ memory: { summary: text, folded: older.length } }),
+          (error) => {
+            console.error("conversation summary failed:", error instanceof Error ? error.message : error);
+            return {};
+          },
+        )
+      : Promise.resolve({});
+  const json = async (body: object, init?: ResponseInit) => Response.json({ ...body, ...(await folding) }, init);
+
   let intent: Intent | null = null;
   let parser: "llm" | "rules" = "rules";
   if (providers.llm !== "demo") {
     try {
-      intent = await parseWithLlm(providers, messages);
+      intent = await parseWithLlm(providers, messages, new Date(), summary);
       parser = "llm";
     } catch (error) {
-      if (isKeyRejected(error)) return Response.json({ error: KEY_REJECTED_MESSAGE }, { status: 401 });
+      if (isKeyRejected(error)) return json({ error: KEY_REJECTED_MESSAGE }, { status: 401 });
       // Rate limits, timeouts or odd JSON: fall back to keywords rather than failing the owner.
       console.error("intent parsing failed, using keywords:", error instanceof Error ? error.message : error, isLlmRateLimited(error) ? "(rate limited)" : "");
     }
@@ -89,29 +108,29 @@ export async function POST(request: Request) {
   const lang: Lang = intent.language;
   try {
     if (intent.intent === "confirm" || intent.intent === "cancel") {
-      if (!pendingId) return Response.json({ reply: pick(lang, "Abhi save karne ke liye koi entry nahi hai.", "There's no entry waiting to be saved."), intent, parser, ...timing() });
+      if (!pendingId) return json({ reply: pick(lang, "Abhi save karne ke liye koi entry nahi hai.", "There's no entry waiting to be saved."), intent, parser, ...timing() });
       // Saving needs a clear yes. Anything else said with it might be a change we didn't catch.
       if (intent.intent === "confirm" && !soundsLikeYes(last.content)) {
-        return Response.json({ reply: pick(lang, "Save karne ke liye \"haan\" boliye ya Save dabaiye. Kuch badalna ho to poori entry dobara boliye.", "Say \"yes\" or tap Save to save it. To change something, say the whole entry again."), intent, parser, ...timing() });
+        return json({ reply: pick(lang, "Save karne ke liye \"haan\" boliye ya Save dabaiye. Kuch badalna ho to poori entry dobara boliye.", "Say \"yes\" or tap Save to save it. To change something, say the whole entry again."), intent, parser, ...timing() });
       }
       const { status, ...reply } = await decidePending(pendingId, intent.intent, lang);
-      return Response.json({ ...reply, decided: { id: pendingId, status }, intent, parser, ...timing() });
+      return json({ ...reply, decided: { id: pendingId, status }, intent, parser, ...timing() });
     }
     if (WRITE_INTENTS.has(intent.intent)) {
       // A new entry (often a correction: "nahi, 3 kilo") replaces the preview on screen, even if
       // the new one can't be drafted yet; a later "haan" must never save the old version.
       const replaced = pendingId ?? undefined;
       if (pendingId) await decidePending(pendingId, "cancel", lang).catch(() => undefined);
-      const draft = await draftEntry(intent, catalog, last.content);
-      if ("reply" in draft) return Response.json({ ...draft.reply, replaced, intent, parser, ...timing() });
+      const draft = await draftEntry(intent, catalog, last.content, customerId);
+      if ("reply" in draft) return json({ ...draft.reply, replaced, intent, parser, ...timing() });
       const id = await savePending(draft.action);
-      return Response.json({ ...draft.preview, pending: { id }, replaced, intent, parser, ...timing() });
+      return json({ ...draft.preview, pending: { id }, replaced, intent, parser, ...timing() });
     }
     const result = await answer(intent, catalog);
-    return Response.json({ ...result, intent, parser, ...timing() });
+    return json({ ...result, intent, parser, ...timing() });
   } catch (error) {
     console.error("assistant answer failed:", error instanceof Error ? error.message : error);
-    return Response.json({ error: "Something went wrong while reading your records. Please try again." }, { status: 500 });
+    return json({ error: "Something went wrong while reading your records. Please try again." }, { status: 500 });
   }
 }
 

@@ -54,6 +54,15 @@ function saidMethod(text: string): "credit" | "upi" | null {
 }
 const SAVE_Q = (lang: Lang) => pick(lang, "Save karun?", "Shall I save it?");
 
+/** Buttons for paying part of a balance: half of it, or another amount typed in. */
+function partOptions(lang: Lang, owedPaise: number, sayPaid: (rupees: number) => string, start: string): Option[] {
+  const half = Math.round(owedPaise / 2 / 1000) * 10; // rupees, to the nearest 10
+  return [
+    ...(half >= 10 && half * 100 < owedPaise ? [{ label: pick(lang, `Sirf ${rs(half * 100)} diye`, `Only ${rs(half * 100)} paid`), say: sayPaid(half) }] : []),
+    { label: pick(lang, "Doosri rakam likho", "Type another amount"), say: start, fill: true },
+  ];
+}
+
 // --- Lookups ------------------------------------------------------------------------------------
 
 type ProductRow = typeof schema.products.$inferSelect;
@@ -284,15 +293,19 @@ async function draftPayment(intent: Intent, catalog: Catalog, text: string): Pro
   const after = balance - amountPaise;
   const action: Action = { type: "payment", lang, customerId: m.entry.id, customerName: name, amountPaise, method, allowAdvance: advance };
   const how = method === "upi" ? "UPI" : "cash";
-  const reply = advance && balance <= 0
+  // "Udhaar wapis diya" with no amount is taken as the whole balance; part of it is one tap away.
+  const whole = !intent.amount_rupees && !advance;
+  const options: Option[] | undefined = whole ? partOptions(lang, balance, (r) => pick(lang, `${name} ne ${r} rupaye ${how} diye`, `${name} paid ${r} rupees by ${how}`), pick(lang, `${name} ne `, `${name} paid `)) : undefined;
+  const reply = (whole ? pick(lang, `Poora udhaar maan raha hoon. Kam diye ho to rakam boliye. `, `Taking it as the full udhaar. If they paid less, say the amount. `) : "") + (advance && balance <= 0
     ? pick(lang, `${name} ka koi udhaar baaki nahi hai. ${inr(amountPaise)} lene par poora advance jama hoga. Agar unhone saamaan liya tha to "${name} ko … becha" boliye. ${SAVE_Q(lang)}`, `${name} owes nothing, so ${inr(amountPaise)} would be held as advance. If they bought goods, say "sold … to ${name}" instead. ${SAVE_Q(lang)}`)
     : advance
     ? pick(lang, `${name} ka sirf ${inr(Math.max(balance, 0))} udhaar baaki hai. ${inr(amountPaise)} lene par ${inr(-after)} advance jama ho jayega. ${SAVE_Q(lang)}`, `${name} owes only ${inr(Math.max(balance, 0))}. Taking ${inr(amountPaise)} leaves ${inr(-after)} as advance. ${SAVE_Q(lang)}`)
-    : pick(lang, `${name} se ${inr(amountPaise)} ${how} mile. Baaki udhaar ${inr(balance)} se ${inr(after)} ho jayega. ${SAVE_Q(lang)}`, `${inr(amountPaise)} received from ${name} by ${how}. Their udhaar goes from ${inr(balance)} to ${inr(after)}. ${SAVE_Q(lang)}`);
+    : pick(lang, `${name} se ${inr(amountPaise)} ${how} mile. Baaki udhaar ${inr(balance)} se ${inr(after)} ho jayega. ${SAVE_Q(lang)}`, `${inr(amountPaise)} received from ${name} by ${how}. Their udhaar goes from ${inr(balance)} to ${inr(after)}. ${SAVE_Q(lang)}`));
   return {
     action,
     preview: {
       reply,
+      options,
       card: {
         title: pick(lang, "Payment mila", "Payment received"),
         rows: [
@@ -776,20 +789,24 @@ async function draftPaySupplier(intent: Intent, catalog: Catalog, text: string):
     };
   }
   const name = s.entry.name;
-  if (!intent.amount_rupees || intent.amount_rupees <= 0) return { reply: { reply: pick(lang, `${name} ko kitne rupaye diye?`, `How much did you pay ${name}?`) } };
-  const amountPaise = paise(intent.amount_rupees);
+  const db = await getDb();
+  const { owedPaise, advancePaise } = await supplierBalance(db, s.entry.id);
+  // No amount said ("udhaar chuka diya"): everything owed, shown on the card before saving.
+  if ((!intent.amount_rupees || intent.amount_rupees <= 0) && owedPaise <= 0) {
+    return { reply: { reply: pick(lang, `${name} ko abhi kuch dena baaki nahi hai.${advancePaise ? ` ${rs(advancePaise)} advance pada hai.` : ""} Advance dena ho to rakam boliye.`, `You don't owe ${name} anything right now.${advancePaise ? ` ${rs(advancePaise)} is held as advance.` : ""} To pay ahead, say the amount.`) } };
+  }
+  const amountPaise = intent.amount_rupees && intent.amount_rupees > 0 ? paise(intent.amount_rupees) : owedPaise;
+  const rupees = amountPaise / 100;
   const method = intent.payment_method === "upi" ? "upi" : "cash";
   const daysAgo = intent.days_ago != null && intent.days_ago > 0 ? Math.min(Math.round(intent.days_ago), 60) : 0;
   const atDate = daysAgo ? new Date(istDayStart(addDays(istDate(), -daysAgo)).getTime() + 12 * 3_600_000) : null;
-  const db = await getDb();
-  const { owedPaise, advancePaise } = await supplierBalance(db, s.entry.id);
   const have = await moneyIn(method, atDate ?? undefined);
   if (amountPaise > have) {
     const other = method === "cash" ? "UPI" : "cash";
     return {
       reply: {
         reply: pick(lang, `${method === "cash" ? "Galle" : "Bank (UPI)"} mein ${daysAgo ? "us din " : ""}sirf ${rs(have)} tha, ${rs(amountPaise)} nahi de sakte. ${other} se diya ho to boliye.`, `The ${method === "cash" ? "drawer" : "bank (UPI)"} had only ${rs(have)}${daysAgo ? " that day" : ""}, not ${rs(amountPaise)}. If it was paid by ${other}, say so.`),
-        options: [{ label: pick(lang, `${other} se diya`, `Paid by ${other}`), say: `${name} ko ${intent.amount_rupees} rupaye ${other} se diye${daysAgo ? ` ${daysAgo} din pehle` : ""}` }],
+        options: [{ label: pick(lang, `${other} se diya`, `Paid by ${other}`), say: `${name} ko ${rupees} rupaye ${other} se diye${daysAgo ? ` ${daysAgo} din pehle` : ""}` }],
       },
     };
   }
@@ -797,14 +814,19 @@ async function draftPaySupplier(intent: Intent, catalog: Catalog, text: string):
   const extra = amountPaise - toBills;
   const whenText = daysAgo ? pick(lang, daysAgo === 1 ? " (kal)" : ` (${daysAgo} din pehle)`, daysAgo === 1 ? " (yesterday)" : ` (${daysAgo} days ago)`) : "";
   const how = method === "upi" ? "UPI" : "cash";
+  // "Udhaar chuka diya" with no amount is taken as everything owed; part of it is one tap away.
+  const whole = !intent.amount_rupees || intent.amount_rupees <= 0;
+  const options = whole ? partOptions(lang, owedPaise, (r) => pick(lang, `${name} ko ${r} rupaye ${how} diye${daysAgo ? ` ${daysAgo} din pehle` : ""}`, `Paid ${name} ${r} rupees by ${how}${daysAgo ? ` ${daysAgo} days ago` : ""}`), pick(lang, `${name} ko `, `Paid ${name} `)) : undefined;
   const reply =
-    extra > 0
+    (whole ? pick(lang, "Poora baaki maan raha hoon. Kam diya ho to rakam boliye. ", "Taking it as everything owed. If you paid less, say the amount. ") : "") +
+    (extra > 0
       ? pick(lang, `${name} ko ${rs(amountPaise)} ${how} diye${whenText}? ${owedPaise > 0 ? `${rs(toBills)} se poora bill chukega, ` : "Abhi kuch dena baaki nahi tha, isliye "}${rs(extra)} advance mein rahega, agle maal mein katega. ${SAVE_Q(lang)}`, `Paid ${name} ${rs(amountPaise)} by ${how}${whenText}? ${owedPaise > 0 ? `${rs(toBills)} clears what you owe and ` : "Nothing was owed, so "}${rs(extra)} is kept as advance for the next delivery. ${SAVE_Q(lang)}`)
-      : pick(lang, `${name} ko ${rs(amountPaise)} ${how} diye${whenText}? Dena ${rs(owedPaise)} se ${rs(owedPaise - amountPaise)} ho jayega. ${SAVE_Q(lang)}`, `Paid ${name} ${rs(amountPaise)} by ${how}${whenText}? You'll owe ${rs(owedPaise - amountPaise)} instead of ${rs(owedPaise)}. ${SAVE_Q(lang)}`);
+      : pick(lang, `${name} ko ${rs(amountPaise)} ${how} diye${whenText}? Dena ${rs(owedPaise)} se ${rs(owedPaise - amountPaise)} ho jayega. ${SAVE_Q(lang)}`, `Paid ${name} ${rs(amountPaise)} by ${how}${whenText}? You'll owe ${rs(owedPaise - amountPaise)} instead of ${rs(owedPaise)}. ${SAVE_Q(lang)}`));
   return {
     action: { type: "supplier_payment", lang, supplierId: s.entry.id, supplierName: name, amountPaise, method, at: atDate?.toISOString() ?? null },
     preview: {
       reply,
+      options,
       card: {
         title: pick(lang, "Supplier ko payment", "Payment to supplier"),
         rows: [
@@ -819,8 +841,66 @@ async function draftPaySupplier(intent: Intent, catalog: Catalog, text: string):
   };
 }
 
+const CUSTOMER_INTENTS = new Set<IntentName>(["record_sale", "record_credit", "record_payment", "undo_entry"]);
+
+/**
+ * Customers who share a name, likeliest first: when money comes in, one who owes something; then
+ * whoever bought or paid most recently.
+ */
+async function rankCustomers(options: CatalogEntry[], paying: boolean) {
+  const db = await getDb();
+  const ids = options.map((o) => o.id);
+  const L = schema.customerLedger;
+  const S = schema.sales;
+  const [ledger, bills] = await Promise.all([
+    db
+      .select({ id: L.customerId, balance: sql<number>`coalesce(sum(${L.amountPaise}), 0)`.mapWith(Number), last: sql<number>`coalesce(extract(epoch from max(${L.createdAt})), 0)`.mapWith(Number) })
+      .from(L)
+      .where(inArray(L.customerId, ids))
+      .groupBy(L.customerId),
+    db
+      .select({ id: S.customerId, last: sql<number>`coalesce(extract(epoch from max(${S.createdAt})), 0)`.mapWith(Number) })
+      .from(S)
+      .where(inArray(S.customerId, ids))
+      .groupBy(S.customerId),
+  ]);
+  return options
+    .map((entry) => {
+      const l = ledger.find((r) => r.id === entry.id);
+      const b = bills.find((r) => r.id === entry.id);
+      return { entry, balance: l?.balance ?? 0, last: Math.max(l?.last ?? 0, b?.last ?? 0) };
+    })
+    .sort((a, b) => (paying ? Number(b.balance > 0) - Number(a.balance > 0) : 0) || b.last - a.last);
+}
+
+/**
+ * Turns a message into a preview. When several customers have the name said, the likeliest one is
+ * drafted (so the owner can just say "haan") and the others are offered as buttons; `customerId`
+ * is the one a button picked.
+ */
+export async function draftEntry(intent: Intent, catalog: Catalog, text: string, customerId?: string | null): Promise<Draft> {
+  const m = intent.customer && CUSTOMER_INTENTS.has(intent.intent) ? resolve(intent.customer, catalog.customers) : null;
+  if (!m || m.status !== "ambiguous") return draftFor(intent, catalog, text);
+  const lang = intent.language;
+  const said = intent.customer!;
+  const ranked = await rankCustomers(m.options, intent.intent === "record_payment" || intent.intent === "undo_entry");
+  const chosen = ranked.find((r) => r.entry.id === customerId) ?? ranked[0];
+  const others = ranked.filter((r) => r !== chosen);
+  // Only the chosen one of them is left to match the name.
+  const narrowed = { ...catalog, customers: catalog.customers.filter((c) => !others.some((o) => o.entry.id === c.id)) };
+  const draft = await draftFor(intent, narrowed, text);
+  const owes = (r: (typeof ranked)[number]) => (r.balance > 0 ? pick(lang, ` (${rs(r.balance)} baaki)`, ` (owes ${rs(r.balance)})`) : "");
+  const alternatives: Option[] = others.map((o) => ({ label: pick(lang, `Nahi, ${o.entry.name}${owes(o)}`, `No, ${o.entry.name}${owes(o)}`), say: withName(text, said, o.entry.name), customerId: o.entry.id }));
+  const why = chosen.balance > 0 && intent.intent === "record_payment" ? pick(lang, `jinka ${rs(chosen.balance)} baaki hai`, `who owes ${rs(chosen.balance)}`) : pick(lang, "jo sabse haal mein aaye the", "who came most recently");
+  const note = customerId
+    ? ""
+    : pick(lang, `${ranked.length} "${said}" hain, ${chosen.entry.name} maan raha hoon (${why}). `, `There are ${ranked.length} customers called "${said}"; I've taken ${chosen.entry.name}, ${why}. `);
+  const add = (r: AssistantReply): AssistantReply => ({ ...r, reply: note + r.reply, options: [...(r.options ?? []), ...alternatives] });
+  return "reply" in draft ? { reply: add(draft.reply) } : { action: draft.action, preview: add(draft.preview) };
+}
+
 /** A checked draft for an entry intent, or a reply asking for what's missing. */
-export async function draftEntry(intent: Intent, catalog: Catalog, text: string): Promise<Draft> {
+async function draftFor(intent: Intent, catalog: Catalog, text: string): Promise<Draft> {
   switch (intent.intent) {
     case "record_sale":
       return draftSale(intent, catalog, text);
@@ -851,7 +931,12 @@ export async function draftEntry(intent: Intent, catalog: Catalog, text: string)
 
 // --- Saving -----------------------------------------------------------------------------------------
 
-async function execute(tx: Executor, a: Action): Promise<{ resultId: string | null; reply: AssistantReply }> {
+/**
+ * Runs a confirmed entry. `revert`, when there is one, is the entry that takes it straight back:
+ * it waits as its own preview behind the "Undo" button, so an undo also runs exactly once and
+ * through the same checks.
+ */
+async function execute(tx: Executor, a: Action): Promise<{ resultId: string | null; reply: AssistantReply; revert?: Action }> {
   const lang = a.lang;
   const done = pick(lang, "Ho gaya! ", "Done! ");
   switch (a.type) {
@@ -872,6 +957,7 @@ async function execute(tx: Executor, a: Action): Promise<{ resultId: string | nu
       const udhar = result.balancePaise != null ? pick(lang, ` ${a.customerName} ka udhaar ab ${rs(result.balancePaise)} hai.`, ` ${a.customerName}'s udhaar is now ${rs(result.balancePaise)}.`) : "";
       return {
         resultId: result.sale.id,
+        revert: { type: "undo", lang, target: "sale", id: result.sale.id, customerId, customerName: a.customerName, what: pick(lang, `${rs(result.totalPaise)} ki sale`, `the ${rs(result.totalPaise)} sale`) },
         reply: {
           reply: pick(lang, `${done}${rs(result.totalPaise)} ki sale save ho gayi.${udhar}${lowText}`, `${done}Sale of ${rs(result.totalPaise)} saved.${udhar}${lowText}`),
           card: {
@@ -888,6 +974,7 @@ async function execute(tx: Executor, a: Action): Promise<{ resultId: string | nu
       const result = await recordCredit(tx, { customerId: customerId!, amountPaise: a.amountPaise, source: "voice" });
       return {
         resultId: result.sale.id,
+        revert: { type: "undo", lang, target: "sale", id: result.sale.id, customerId: customerId!, customerName: a.customerName, what: pick(lang, `${a.customerName} ka ${rs(a.amountPaise)} udhaar`, `${rs(a.amountPaise)} udhaar for ${a.customerName}`) },
         reply: {
           reply: pick(lang, `${done}${a.customerName} ke khaate mein ${rs(a.amountPaise)} likh diya. Kul udhaar ab ${rs(result.balancePaise)}.`, `${done}Wrote ${rs(a.amountPaise)} for ${a.customerName}. Their udhaar is now ${rs(result.balancePaise)}.`),
           card: { title: a.customerName, rows: [{ label: pick(lang, "Kul udhaar", "Total udhaar"), value: rs(result.balancePaise), tone: "amber" }], link: { label: pick(lang, "Khata dekhiye", "View khata"), href: `/customers/${customerId}` } },
@@ -899,6 +986,7 @@ async function execute(tx: Executor, a: Action): Promise<{ resultId: string | nu
       const left = result.balancePaise;
       return {
         resultId: result.entry.id,
+        revert: { type: "undo", lang, target: "ledger", id: result.entry.id, customerId: a.customerId, customerName: a.customerName, what: pick(lang, `${a.customerName} se mile ${rs(a.amountPaise)}`, `${rs(a.amountPaise)} received from ${a.customerName}`) },
         reply: {
           reply: pick(lang, `${done}${a.customerName} se ${rs(a.amountPaise)} mil gaye. ${left > 0 ? `Ab ${rs(left)} baaki hai.` : left < 0 ? `${rs(-left)} advance jama hai.` : "Udhaar poora chuk gaya."}`, `${done}${rs(a.amountPaise)} received from ${a.customerName}. ${left > 0 ? `${rs(left)} is still due.` : left < 0 ? `${rs(-left)} is held as advance.` : "Their udhaar is fully paid."}`),
           card: { title: a.customerName, rows: [{ label: pick(lang, "Baaki udhaar", "Udhaar left"), value: rs(Math.max(left, 0)), tone: left > 0 ? "amber" : "green" }], link: { label: pick(lang, "Khata dekhiye", "View khata"), href: `/customers/${a.customerId}` } },
@@ -913,6 +1001,7 @@ async function execute(tx: Executor, a: Action): Promise<{ resultId: string | nu
         else after[l.productId] = await addStock(tx, { productId: l.productId, quantity: l.quantity, note: "Stock received (voice)" }); // no known supplier
       }
       let firstId: string | null = null;
+      let firstSupplier = "";
       for (const [supplierId, lines] of groups) {
         const result = await recordPurchase(tx, {
           supplierId,
@@ -923,11 +1012,22 @@ async function execute(tx: Executor, a: Action): Promise<{ resultId: string | nu
           updateCost: a.updateCost,
         });
         firstId ??= result.purchase.id;
+        firstSupplier ||= supplierId;
         Object.assign(after, result.remainingStock);
       }
       const list = a.items.map((l) => `${spoken(l.name)} ${qty(lang, after[l.productId], l.unit)}`).join(", ");
+      const names = a.items.map((l) => spoken(l.name)).join(", ");
+      // One delivery: cancel it (its bill and payments go too). No supplier at all: take the stock off.
+      // Several suppliers at once can't be taken back in one step.
+      const revert: Action | undefined =
+        groups.size === 1 && a.items.every((l) => l.supplierId) && firstId
+          ? { type: "supplier_undo", lang, kind: "delivery", id: firstId, supplierId: firstSupplier, supplierName: a.supplierName ?? "", what: pick(lang, `aaya maal (${names})`, `the delivery (${names})`) }
+          : groups.size === 0
+            ? { type: "adjust", lang, items: a.items.map((l) => ({ productId: l.productId, name: l.name, unit: l.unit, mode: "reduce" as const, quantity: l.quantity, current: after[l.productId], stockAfter: roundQty(after[l.productId] - l.quantity) })) }
+            : undefined;
       return {
         resultId: firstId,
+        revert,
         reply: {
           reply: pick(lang, `${done}Stock jod diya. Ab: ${list}.`, `${done}Stock added. Now: ${list}.`),
           card: { title: pick(lang, "Naya stock", "Updated stock"), rows: a.items.map((l) => ({ label: spoken(l.name), value: qty(lang, after[l.productId], l.unit), tone: "green" as const })), link: { label: pick(lang, "Stock dekhiye", "View stock"), href: "/inventory" } },
@@ -945,7 +1045,12 @@ async function execute(tx: Executor, a: Action): Promise<{ resultId: string | nu
               : await reduceStock(tx, { productId: l.productId, quantity: l.quantity, note: "Damaged or removed (voice)" });
       }
       const list = a.items.map((l) => `${spoken(l.name)} ${qty(lang, after[l.productId], l.unit)}`).join(", ");
-      return { resultId: null, reply: { reply: pick(lang, `${done}Stock theek kar diya. Ab: ${list}.`, `${done}Stock corrected. Now: ${list}.`), card: { title: pick(lang, "Stock", "Stock"), rows: a.items.map((l) => ({ label: spoken(l.name), value: qty(lang, after[l.productId], l.unit) })), link: { label: pick(lang, "Stock dekhiye", "View stock"), href: "/inventory" } } } };
+      // Back by the same amount each count moved, so sales made meanwhile still count.
+      const back = a.items
+        .map((l) => ({ l, moved: roundQty(after[l.productId] - l.current) }))
+        .filter(({ moved }) => moved !== 0)
+        .map(({ l, moved }) => ({ productId: l.productId, name: l.name, unit: l.unit, mode: moved > 0 ? ("reduce" as const) : ("increase" as const), quantity: Math.abs(moved), current: after[l.productId], stockAfter: l.current }));
+      return { resultId: null, revert: back.length ? { type: "adjust", lang, items: back } : undefined, reply: { reply: pick(lang, `${done}Stock theek kar diya. Ab: ${list}.`, `${done}Stock corrected. Now: ${list}.`), card: { title: pick(lang, "Stock", "Stock"), rows: a.items.map((l) => ({ label: spoken(l.name), value: qty(lang, after[l.productId], l.unit) })), link: { label: pick(lang, "Stock dekhiye", "View stock"), href: "/inventory" } } } };
     }
     case "customer": {
       const c = await addCustomer(tx, { name: a.name, phone: a.phone });
@@ -953,12 +1058,17 @@ async function execute(tx: Executor, a: Action): Promise<{ resultId: string | nu
     }
     case "product": {
       const p = await addProduct(tx, { name: a.name, category: "Other", unit: a.unit, sellingPricePaise: a.sellingPricePaise, purchasePricePaise: a.purchasePricePaise, openingQty: a.openingQty, minStock: a.minStock, aliases: [a.name.toLowerCase()] });
-      return { resultId: p.id, reply: { reply: pick(lang, `${done}${a.name} stock mein jod diya.`, `${done}${a.name} added to your stock.`), card: { title: a.name, rows: [{ label: pick(lang, "Stock", "Stock"), value: qty(lang, a.openingQty, a.unit) }], link: { label: pick(lang, "Stock dekhiye", "View stock"), href: "/inventory" } } } };
+      return { resultId: p.id, revert: { type: "product_remove", lang, productId: p.id, name: a.name }, reply: { reply: pick(lang, `${done}${a.name} stock mein jod diya.`, `${done}${a.name} added to your stock.`), card: { title: a.name, rows: [{ label: pick(lang, "Stock", "Stock"), value: qty(lang, a.openingQty, a.unit) }], link: { label: pick(lang, "Stock dekhiye", "View stock"), href: "/inventory" } } } };
     }
     case "product_update": {
+      const [old] = await tx.select().from(schema.products).where(eq(schema.products.id, a.productId));
       const p = await updateProduct(tx, a.productId, a.changes);
+      // The same fields, as they were.
+      const was: ProductChanges = {};
+      for (const k of Object.keys(a.changes) as (keyof ProductChanges)[]) if (old && a.changes[k] !== undefined) (was as Record<string, unknown>)[k] = old[k];
       return {
         resultId: p.id,
+        revert: old && Object.keys(was).length ? { type: "product_update", lang, productId: p.id, name: p.name, changes: was } : undefined,
         reply: {
           reply: pick(lang, `${done}${spoken(p.name)} badal diya. Bechne ka daam ${rs(p.sellingPricePaise)}, khareed ${rs(p.purchasePricePaise)}.`, `${done}${spoken(p.name)} updated. Sells at ${rs(p.sellingPricePaise)}, costs ${rs(p.purchasePricePaise)}.`),
           card: {
@@ -981,6 +1091,7 @@ async function execute(tx: Executor, a: Action): Promise<{ resultId: string | nu
       const r = await recordSupplierPayment(tx, { supplierId: a.supplierId, amountPaise: a.amountPaise, method: a.method, source: "voice", at: a.at ? new Date(a.at) : undefined });
       return {
         resultId: null,
+        revert: { type: "supplier_undo", lang, kind: "payment", id: r.paymentId, supplierId: a.supplierId, supplierName: a.supplierName, what: pick(lang, `${a.supplierName} ko diye ${rs(a.amountPaise)}`, `${rs(a.amountPaise)} paid to ${a.supplierName}`) },
         reply: {
           reply: pick(lang, `${done}${a.supplierName} ko ${rs(a.amountPaise)} ka payment likh diya. ${r.stillOwedPaise > 0 ? `Ab ${rs(r.stillOwedPaise)} dena baaki hai.` : "Ab kuch dena baaki nahi."}${r.advancePaise ? ` ${rs(r.advancePaise)} advance mein.` : ""}`, `${done}Payment of ${rs(a.amountPaise)} to ${a.supplierName} saved. ${r.stillOwedPaise > 0 ? `${rs(r.stillOwedPaise)} still owed.` : "Nothing owed now."}${r.advancePaise ? ` ${rs(r.advancePaise)} as advance.` : ""}`),
           card: { title: a.supplierName, rows: [{ label: pick(lang, "Dena baaki", "Still owed"), value: rs(r.stillOwedPaise), tone: r.stillOwedPaise > 0 ? "amber" : "green" }], link: { label: pick(lang, "Hisaab dekhiye", "View account"), href: `/suppliers/${a.supplierId}` } },
@@ -1042,7 +1153,7 @@ export async function pendingIntent(id: string): Promise<IntentName | null> {
  * Confirm or cancel a preview. Confirming runs the entry and marks it done in the same
  * transaction, so a double tap or a retry can never save it twice.
  */
-export async function decidePending(id: string, decision: "confirm" | "cancel", fallbackLang: Lang = "hinglish"): Promise<AssistantReply & { status: "confirmed" | "cancelled" | "unchanged" }> {
+export async function decidePending(id: string, decision: "confirm" | "cancel", fallbackLang: Lang = "hinglish"): Promise<AssistantReply & { status: "confirmed" | "cancelled" | "unchanged"; undo?: { id: string } }> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return { status: "unchanged", reply: pick(fallbackLang, "Yeh entry nahi mili. Dobara boliye.", "I couldn't find that entry. Please say it again.") };
   const db = await getDb();
   try {
@@ -1059,9 +1170,11 @@ export async function decidePending(id: string, decision: "confirm" | "cancel", 
           ? { status: "cancelled" as const, reply: pick(lang, "Theek hai, kuch save nahi kiya.", "Okay, nothing was saved.") }
           : { status: "cancelled" as const, reply: pick(lang, "Yeh entry purani ho gayi thi, isliye save nahi ki. Dobara boliye.", "That entry was too old, so I didn't save it. Please say it again.") };
       }
-      const { resultId, reply } = await execute(tx, action);
+      const { resultId, reply, revert } = await execute(tx, action);
       await tx.update(schema.pendingActions).set({ status: "confirmed", resultId, executedAt: new Date() }).where(eq(schema.pendingActions.id, id));
-      return { status: "confirmed" as const, ...reply };
+      // The way back waits like any preview (and expires like one), behind the "Undo" button.
+      const undo = revert ? (await tx.insert(schema.pendingActions).values({ intent: revert.type, payload: revert }).returning({ id: schema.pendingActions.id }))[0] : undefined;
+      return { status: "confirmed" as const, ...reply, ...(undo ? { undo: { id: undo.id } } : {}) };
     });
   } catch (error) {
     // Business rules re-checked at save time (stock sold meanwhile, etc.). Nothing was written.

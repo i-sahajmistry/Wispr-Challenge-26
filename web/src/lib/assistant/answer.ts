@@ -23,8 +23,12 @@ export type Card = {
   rows: { label: string; value: string; tone?: "green" | "amber" | "red" }[];
   link?: { label: string; href: string };
 };
-/** A quick-reply button: `label` is shown, `say` is sent as the next message. */
-export type Option = { label: string; say: string };
+/**
+ * A quick-reply button: `label` is shown, `say` is sent as the next message. `fill` puts `say` in
+ * the text box to finish instead ("Rahul ne " + an amount). `customerId` picks one of several
+ * customers with the same name, which the words alone can't.
+ */
+export type Option = { label: string; say: string; fill?: boolean; customerId?: string };
 export type AssistantReply = { reply: string; card?: Card; options?: Option[] };
 
 export type Lang = Intent["language"];

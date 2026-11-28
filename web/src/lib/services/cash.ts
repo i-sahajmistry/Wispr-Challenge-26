@@ -48,9 +48,10 @@ export async function recordSupplierPayment(
       left -= part;
     }
     if (left > 0) rows.push({ ...common, purchaseId: null, amountPaise: left });
-    await tx.insert(supplierPayments).values(rows);
+    const [first] = await tx.insert(supplierPayments).values(rows).returning({ id: supplierPayments.id });
     const stillOwed = (await openBills(tx, supplier.id)).reduce((s, b) => s + b.owed, 0);
-    return { paidPaise: input.amountPaise, advancePaise: left, stillOwedPaise: stillOwed };
+    // One payment may be stored as several rows (one per bill); any of them finds the rest.
+    return { paymentId: first.id, paidPaise: input.amountPaise, advancePaise: left, stillOwedPaise: stillOwed };
   });
 }
 

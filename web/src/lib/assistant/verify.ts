@@ -30,6 +30,17 @@ export function verifyEntry(intent: Intent, text: string, userText: string, cata
     days_ago = days_ago ?? rules.days_ago;
   }
 
+  // "Sharma Traders ka udhaar chuka diya": a payment whose payee is a supplier, not a customer.
+  if (name === "record_payment" && !intent.items.length) {
+    const who = intent.supplier ?? intent.customer ?? rules.supplier;
+    const isCustomer = intent.customer && resolve(intent.customer, catalog.customers).status !== "none";
+    if (who && !isCustomer && resolve(who, catalog.suppliers).status === "found" && resolve(who, catalog.customers).status !== "found") {
+      name = "pay_supplier";
+      supplier = who;
+      days_ago = days_ago ?? rules.days_ago;
+    }
+  }
+
   // "Rahul ne 70 ka saamaan kharida" is Rahul buying, not paying back.
   if (name === "record_payment" && customerBought(t)) {
     name = "record_sale";

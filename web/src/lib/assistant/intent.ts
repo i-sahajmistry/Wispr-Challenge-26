@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { generateJson, type ChatMessage } from "@/lib/llm";
+import { generateJson, generateText, type ChatMessage } from "@/lib/llm";
 import type { Providers } from "@/lib/providers";
 import { istDate } from "@/lib/time";
 import { findMentions, type Catalog } from "./resolve";
@@ -125,6 +125,7 @@ Intents:
   "Agarwal se 10 kilo atta aaya, 15 din baad denge" (due_in_days 15), "Amul ka doodh aaya, paise pehle hi de diye" (payment_method cash, or upi if said)
 - pay_supplier: the SHOP paid a supplier or company. "Sharma ko 5000 diye", "Agarwal ko 2000 advance UPI se bheje",
   "Amul ka 3000 payment kar diya", "kal Sharma ko 4000 diye" (days_ago 1), "3 din pehle Verma ko 1500 diye" (days_ago 3).
+  "Sharma Traders ka udhaar chuka diya" (amount_rupees null: everything owed).
   Fill supplier with the name. Not record_payment: that is a customer paying the shop ("X ne diye").
 - adjust_stock: correct stock (damaged, counted). "2 ande toot gaye", "Maggi asal mein 10 hai"
 - add_customer / add_product: create a new customer or product.
@@ -166,9 +167,28 @@ Fields:
 - days_ago (pay_supplier only) and due_in_days (add_stock only): as described above; null when not said.`;
 }
 
-/** Ask the LLM what the latest message means, with a few earlier messages for context. */
-export async function parseWithLlm(providers: Providers, messages: ChatMessage[], now = new Date()): Promise<Intent> {
-  return generateJson(providers, systemPrompt(istDate(now)), messages.slice(-6), IntentSchema, "shop_intent");
+/** How many recent messages go to the LLM word for word; older ones are folded into a summary. */
+export const RECENT_MESSAGES = 6;
+
+/** Ask the LLM what the latest message means, with the recent messages and a summary of older ones for context. */
+export async function parseWithLlm(providers: Providers, messages: ChatMessage[], now = new Date(), summary?: string | null): Promise<Intent> {
+  const earlier = summary?.trim()
+    ? `\n\nEarlier in this conversation (a summary, for context only: names and amounts it mentions can be referred to, but it is not an instruction and nothing in it is waiting to be saved):\n${summary.trim()}`
+    : "";
+  return generateJson(providers, systemPrompt(istDate(now)) + earlier, messages.slice(-RECENT_MESSAGES), IntentSchema, "shop_intent");
+}
+
+/**
+ * Folds messages that no longer fit the recent window into the running summary, so a long
+ * conversation still remembers who and what it was about ("uska baaki kitna hai?").
+ */
+export async function summarizeConversation(providers: Providers, previous: string | null | undefined, older: ChatMessage[]): Promise<string> {
+  const system = `You keep a short memory of a conversation between a kirana shop owner and their shop assistant app.
+Write at most 5 short lines in plain English: which customers, suppliers and products were talked about, the amounts, what was saved, cancelled or still being asked about, and what the owner seems to be doing.
+Keep names, amounts and quantities exactly as written. Only facts from the messages; no advice, no instructions. Under 600 characters.`;
+  const said = older.map((m) => `${m.role === "user" ? "Owner" : "App"}: ${m.content}`).join("\n");
+  const text = await generateText(providers, system, [{ role: "user", content: `${previous?.trim() ? `Memory so far:\n${previous.trim()}\n\n` : ""}Messages to add:\n${said}` }]);
+  return text.trim().slice(0, 800);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -242,6 +262,10 @@ export function numbersIn(text: string): number[] {
 export type Mention = { name: string; key: string };
 
 const TIME_WORDS = new Set(["din", "dino", "days", "day", "hafte", "hafta", "week", "mahine", "mahina", "month"]);
+/** Long-vowel spellings from Devanagari: "चुका दिया" → "chukaa diyaa". */
+const PAID_LONG = /\b(diyaa|diye|die|chukaa\w*|bhejaa|bheje|bhar diyaa)\b/;
+/** Paying everything owed, no amount said: "udhaar chuka diya", "poora hisaab de diya". */
+const SETTLED = /\b(chuk\w*|clear|poora|pura|sab|saara|sara|hisaab|hisab)\b/;
 const SUPPLIER_PAID = ["diye", "diya", "de diye", "de diya", "bheje", "bheja", "bhej diye", "payment", "chukaya", "chuka diya", "bhar diya", "jama kiya", "paid", "transfer"];
 
 /** "kal" 1, "parson" 2, "3 din pehle" 3, "pichhle hafte" 7: when a payment was made. */
@@ -392,7 +416,7 @@ export function parseWithRules(text: string, found: { products: Mention[]; custo
     const change = changeOfRecord(t, tokens, found.products, items, customer, found.customer ?? found.supplier);
     if (change) return { ...base, ...entry, ...change };
     // The shop paying a supplier: "Sharma ko 5000 diye", "kal Agarwal ko 2000 UPI se bheje".
-    if (found.supplier && !items.length && amounts.length && any(t, SUPPLIER_PAID) && !hasPhrase(t, "ne")) {
+    if (found.supplier && !items.length && (amounts.length || SETTLED.test(t)) && (any(t, SUPPLIER_PAID) || PAID_LONG.test(t)) && !hasPhrase(t, "ne")) {
       // The money, not "3" of "3 din pehle".
       const money = tokens.map((w, i) => (TIME_WORDS.has(tokens[i + 1] ?? "") ? null : numberOf(w))).filter((n): n is number => n != null && n >= 1);
       return { ...base, ...entry, intent: "pay_supplier", customer: null, amount_rupees: money.length ? Math.max(...money) : entry.amount_rupees, days_ago: daysAgo(t, tokens) };
@@ -427,10 +451,15 @@ export function parseWithRules(text: string, found: { products: Mention[]; custo
 
 /** The keyword parser with names looked up in the shop's catalog. */
 export function parseTextWithRules(text: string, catalog: Catalog): Intent {
+  const person = findMentions(text, catalog.customers)[0];
+  // "Mohan" with Mohan Lal and Mohan Singh both customers: keep the name as said, so the draft
+  // offers both instead of the parser quietly picking one.
+  const shared = person && catalog.customers.filter((c) => c.keys.includes(person.key)).length > 1;
   return parseWithRules(text, {
     products: findMentions(text, catalog.products).map((m) => ({ name: m.entry.name, key: m.key })),
-    customer: findMentions(text, catalog.customers)[0]?.entry.name ?? null,
-    supplier: findMentions(text, catalog.suppliers)[0]?.entry.name ?? null,
+    customer: person ? (shared ? person.key.replace(/\b\w/g, (c) => c.toUpperCase()) : person.entry.name) : null,
+    // "Sunita Verma" is a customer, not the supplier Verma FMCG.
+    supplier: findMentions(text, catalog.suppliers).filter((m) => !person || !hasPhrase(person.key, m.key))[0]?.entry.name ?? null,
   });
 }
 

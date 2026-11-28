@@ -130,12 +130,28 @@ const supplierCases: [string, IntentName, SupplierFields][] = [
   ["Sharma ka aakhri payment hatao", "undo_entry", { supplier: "Sharma Traders", entry_kind: "payment" }],
   ["Agarwal se aaya pichla maal cancel karo", "undo_entry", { supplier: "Agarwal Wholesale", entry_kind: "delivery" }],
   ["Sunita ne 200 rupaye diye", "record_payment", { supplier: null }],
+  ["Sharma Traders ka udhaar chuka diya", "pay_supplier", { supplier: "Sharma Traders", amount: null }],
+  ["Sharma Traders का उधार चुका दिया है।", "pay_supplier", { supplier: "Sharma Traders", amount: null }],
+  ["शर्मा ट्रेडर्स को 5000 दिए", "pay_supplier", { supplier: "Sharma Traders", amount: 5000 }],
 ];
 for (const [text, intent, fields] of supplierCases) {
   const got = parseTextWithRules(text, catalog);
   const view = { supplier: got.supplier, amount: got.amount_rupees, method: got.payment_method, days_ago: got.days_ago, due_in_days: got.due_in_days, entry_kind: got.entry_kind };
   const wrong = Object.entries(fields).filter(([k, v]) => JSON.stringify(view[k as keyof typeof view]) !== JSON.stringify(v));
   check(got.intent === intent && !wrong.length, `supplier "${text}"`, `${got.intent} ${JSON.stringify(view)}`);
+}
+
+// Names: a first name two customers share stays as said (the draft then offers both); a
+// customer's surname is not a supplier ("Sunita Verma" vs Verma FMCG).
+const sameNames: [string, IntentName, string | null, string | null][] = [
+  ["Mohan ne udhaar wapis diya", "record_payment", "Mohan", null],
+  ["Mohan Singh ne 200 diye", "record_payment", "Mohan Singh", null],
+  ["Sunita Verma ne udhaar wapis diya", "record_payment", "Sunita Verma", null],
+  ["Sunita Verma ne 300 diye", "record_payment", "Sunita Verma", null],
+];
+for (const [text, intent, customer, supplier] of sameNames) {
+  const got = verifyEntry(parseTextWithRules(text, catalog), text, text, catalog);
+  check(got.intent === intent && got.customer === customer && (got.supplier ?? null) === supplier, `names "${text}"`, `${got.intent} customer=${got.customer} supplier=${got.supplier}`);
 }
 
 // "Haan" / "nahi" to a preview, without the LLM.
@@ -175,6 +191,8 @@ const repairs: [string, string, Intent, (i: Intent) => boolean][] = [
   ["a customer buying is not a payment", "राहुल ने ₹70 का सामान खरीदा है।", llm({ intent: "record_payment", customer: "Rahul", amount_rupees: 70 }), (i) => i.intent === "record_sale" && i.payment_method === null],
   ["a payment stays a payment", "Deepak ne 200 rupaye diye", llm({ intent: "record_payment", customer: "Deepak", amount_rupees: 200 }), (i) => i.intent === "record_payment"],
   ["paying a supplier is not udhaar", "Sharma ko 5000 diye", llm({ intent: "record_credit", customer: "Sharma", amount_rupees: 5000 }), (i) => i.intent === "pay_supplier" && i.supplier === "Sharma Traders"],
+  ["settling a supplier's udhaar is paying them", "Sharma Traders का उधार चुका दिया है।", llm({ intent: "record_payment", supplier: "Sharma Traders", customer: null }), (i) => i.intent === "pay_supplier" && i.supplier === "Sharma Traders"],
+  ["a customer settling stays a customer payment", "Sunita ne udhaar chuka diya", llm({ intent: "record_payment", customer: "Sunita" }), (i) => i.intent === "record_payment"],
   ["fills items the LLM left empty", "2 ande toot gaye", llm({ intent: "adjust_stock", items: [], stock_change: "set" }), (i) => i.items.length === 1 && i.items[0].quantity === 2 && i.stock_change === "reduce"],
 ];
 for (const [label, text, intent, ok] of repairs) {
