@@ -78,7 +78,12 @@ export async function POST(request: Request) {
           },
         )
       : Promise.resolve({});
-  const json = async (body: object, init?: ResponseInit) => Response.json({ ...body, ...(await folding) }, init);
+  // A slow summary never holds up the reply: past a short wait it's dropped, and the same messages
+  // are folded on a later turn instead.
+  const json = async (body: object, init?: ResponseInit) => {
+    const memory = await Promise.race([folding, new Promise<object>((r) => setTimeout(() => r({}), 1500))]);
+    return Response.json({ ...body, ...memory }, init);
+  };
 
   let intent: Intent | null = null;
   let parser: "llm" | "rules" = "rules";

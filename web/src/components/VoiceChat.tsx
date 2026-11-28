@@ -95,6 +95,7 @@ export default function VoiceChat({
   // (after the reply is read out), so they can just answer.
   const spokeLast = useRef(false);
   const startListening = useRef<() => void>(() => undefined);
+  const cancelListening = useRef<() => void>(() => undefined);
   // Bumped by anything the owner does next, so a late "start listening" from an old reply is dropped.
   const turn = useRef(0);
   const [busy, setBusy] = useState(false);
@@ -120,6 +121,9 @@ export default function VoiceChat({
       setError("");
       setDraft("");
       const myTurn = ++turn.current;
+      // A tap or typed message while the mic is listening for an answer: drop that recording, so
+      // it can't send a second message (or the app's own read-out) after this one.
+      cancelListening.current();
       let listenAfter = false;
       const history: Message[] = [...messages, { role: "user" as const, content: said }];
       setMessages(history);
@@ -221,9 +225,11 @@ export default function VoiceChat({
 
   // When a reply asks something, the mic turns on for the answer once it has been read out.
   useEffect(() => {
+    // Nothing said within 6 s: stop quietly rather than record the shop for 30 s.
     startListening.current = () => {
-      if (voice.state === "idle") voice.start();
+      if (voice.state === "idle") voice.start({ quietLimitMs: 6000 });
     };
+    cancelListening.current = () => voice.cancel();
   }, [voice]);
 
   // Arriving from a "Try saying" chip or a mic button: act once, straight away.

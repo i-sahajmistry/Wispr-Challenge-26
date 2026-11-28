@@ -70,6 +70,10 @@ export function useVoiceInput(options: {
   const silenceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const finalTextRef = useRef("");
+  // Set by cancel(): the recording ends without being transcribed or sent.
+  const discardRef = useRef(false);
+  // Listening that the app started by itself gives up if nothing is said within this long.
+  const quietLimitRef = useRef<number | null>(null);
 
   const clearTimers = () => {
     if (timerRef.current) clearInterval(timerRef.current);
@@ -83,6 +87,14 @@ export function useVoiceInput(options: {
     if (recorderRef.current?.state === "recording") recorderRef.current.stop();
     recognitionRef.current?.stop();
   }, []);
+
+  /** Stop listening and throw the recording away: nothing is transcribed or sent. */
+  const cancel = useCallback(() => {
+    if (stateRef.current !== "recording") return;
+    discardRef.current = true;
+    finalTextRef.current = "";
+    stop();
+  }, [stop]);
 
   /** (Re)start the countdown that ends listening after a pause. */
   const armSilenceStop = useCallback(() => {
@@ -111,8 +123,10 @@ export function useVoiceInput(options: {
         ctx.createMediaStreamSource(stream).connect(analyser);
         const data = new Float32Array(analyser.fftSize);
         let heardSpeech = false;
+        const began = Date.now();
         const tick = () => {
           if (stateRef.current !== "recording") return;
+          if (!heardSpeech && quietLimitRef.current && Date.now() - began > quietLimitRef.current) return cancel();
           analyser.getFloatTimeDomainData(data);
           let sum = 0;
           for (const v of data) sum += v * v;
@@ -131,7 +145,7 @@ export function useVoiceInput(options: {
         // Level detection is a convenience; tapping to stop still works.
       }
     },
-    [armSilenceStop],
+    [armSilenceStop, cancel],
   );
 
   const startServer = useCallback(async () => {
@@ -155,6 +169,7 @@ export function useVoiceInput(options: {
       stream.getTracks().forEach((t) => t.stop());
       void audioCtxRef.current?.close();
       audioCtxRef.current = null;
+      if (discardRef.current) return setVoiceState("idle");
       setVoiceState("processing");
       const type = recorder.mimeType || "audio/webm";
       const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
@@ -219,10 +234,15 @@ export function useVoiceInput(options: {
     rec.start();
     setVoiceState("recording");
     startTimer();
-  }, [lang, startTimer, armSilenceStop]);
+    const limit = quietLimitRef.current;
+    if (limit) setTimeout(() => { if (recognitionRef.current === rec && !finalTextRef.current && stateRef.current === "recording") cancel(); }, limit);
+  }, [lang, startTimer, armSilenceStop, cancel]);
 
-  const start = useCallback(() => {
+  /** `quietLimitMs`: give up (sending nothing) if the owner doesn't start speaking within this long. */
+  const start = useCallback((opts?: { quietLimitMs?: number }) => {
     if (stateRef.current !== "idle") return;
+    discardRef.current = false;
+    quietLimitRef.current = opts?.quietLimitMs ?? null;
     if (typeof window !== "undefined") window.speechSynthesis?.cancel();
     setLiveText("");
     if (provider === "server") void startServer();
@@ -236,5 +256,5 @@ export function useVoiceInput(options: {
 
   useEffect(() => () => stop(), [stop]);
 
-  return { state, liveText, secondsLeft, toggle, start, stop };
+  return { state, liveText, secondsLeft, toggle, start, stop, cancel };
 }
