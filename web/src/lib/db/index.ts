@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { PgliteDatabase } from "drizzle-orm/pglite";
 import * as schema from "./schema";
@@ -62,7 +63,11 @@ async function openNeon(url: string): Promise<Handle> {
 }
 
 export function pgliteDir(): string {
-  return process.env.PGLITE_DIR || path.join(process.cwd(), ".data", "pglite");
+  if (process.env.PGLITE_DIR) return process.env.PGLITE_DIR;
+  // Serverless hosts (Vercel) only allow writes under /tmp. Without DATABASE_URL the demo still
+  // runs there, but each fresh instance starts from the seed and entries don't persist.
+  if (process.env.VERCEL) return path.join(os.tmpdir(), "pglite");
+  return path.join(process.cwd(), ".data", "pglite");
 }
 
 async function openPglite(): Promise<Handle> {

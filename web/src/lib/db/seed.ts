@@ -9,6 +9,7 @@ import {
   LOW_AT_END,
   OPENING_CASH,
   BIG_BUY,
+  OVERSTOCK,
   OWNER_WEEKLY_WITHDRAWAL,
   PACK_SIZE,
   PRICE_BEFORE,
@@ -37,8 +38,7 @@ const RANDOM_SEED = 2026;
 export async function seedIfEmpty(db: DB): Promise<boolean> {
   const [{ n }] = await db.select({ n: count() }).from(schema.stores);
   if (n > 0) return false;
-  await seedDatabase(db);
-  return true;
+  return (await seedDatabase(db, new Date(), { onlyIfEmpty: true })) !== null;
 }
 
 export async function resetDatabase(db: DB, now = new Date()) {
@@ -68,9 +68,20 @@ export async function resetDatabase(db: DB, now = new Date()) {
   return seedDatabase(db, now);
 }
 
-export async function seedDatabase(db: DB, now = new Date()) {
+type SeedSummary = { sales: number; saleItems: number; purchases: number; expenses: number; from: string; to: string };
+
+/** Fills the database with the demo shop. With onlyIfEmpty, returns null if another process already did. */
+export async function seedDatabase(db: DB, now?: Date): Promise<SeedSummary>;
+export async function seedDatabase(db: DB, now: Date, options: { onlyIfEmpty: true }): Promise<SeedSummary | null>;
+export async function seedDatabase(db: DB, now = new Date(), options: { onlyIfEmpty?: boolean } = {}): Promise<SeedSummary | null> {
   const data = generate(now);
-  await db.transaction(async (tx) => {
+  const seeded = await db.transaction(async (tx) => {
+    if (options.onlyIfEmpty) {
+      // Several fresh server instances can start at once: only the first one seeds.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(727001)`);
+      const [{ n }] = await tx.select({ n: count() }).from(schema.stores);
+      if (n > 0) return false;
+    }
     await tx.insert(schema.stores).values(data.store);
     await insertChunks(tx, schema.suppliers, data.suppliers);
     await insertChunks(tx, schema.products, data.products);
@@ -86,7 +97,9 @@ export async function seedDatabase(db: DB, now = new Date()) {
     await insertChunks(tx, schema.reminders, data.reminders);
     await insertChunks(tx, schema.obligations, data.obligations);
     await insertChunks(tx, schema.cashEntries, data.cashEntries);
+    return true;
   });
+  if (!seeded) return null;
   return {
     sales: data.sales.length,
     saleItems: data.saleItems.length,
@@ -157,8 +170,11 @@ export function generate(now: Date) {
   const sumPop = prods.reduce((s, p) => s + p.pop, 0);
   const daily = (p: P) => (BILLS_PER_DAY * ITEMS_PER_BILL * p.pop * (p.qty.reduce((a, b) => a + b, 0) / p.qty.length)) / sumPop;
   const wholeUnits = (p: P, q: number) => (p.unit === "kg" ? Math.ceil(q) : Math.ceil(q));
+  // Milk and bread keep two to four days: topped up every morning to about a day and a half.
+  const perishable = (p: P) => (SHELF_LIFE_DAYS[p.name] ?? 99) <= 4;
   const target = (p: P, day: string) => {
     const boost = p.festive && day >= "2026-10-24" && day <= "2026-11-08" ? 1.7 : 1;
+    if (perishable(p)) return Math.max(1, wholeUnits(p, daily(p) * (p.cover ?? 1.5) * boost));
     return Math.max(p.min * 3, wholeUnits(p, daily(p) * (p.cover ?? 7) * boost));
   };
   const lowFloor = (p: P) => roundQty(Math.max(1, Math.floor(p.min * 0.35)));
@@ -217,6 +233,10 @@ export function generate(now: Date) {
     movements.push({ productId: p.id, changeQty: q, reason: "opening", note: "Opening stock", createdAt: istAt(SEED_START, 6) });
   }
 
+  // The scheme delivery: the supplier's last visit at least a week before today.
+  let overstockDay = addDays(today, -OVERSTOCK.atLeastDaysAgo);
+  while (!SUPPLIERS[OVERSTOCK.supplier].visitDays.includes(new Date(`${overstockDay}T00:00:00Z`).getUTCDay())) overstockDay = addDays(overstockDay, -1);
+
   const restock = (day: string, key: SupplierKey, at: Date) => {
     const items: { p: P; q: number; cost: number }[] = [];
     for (const p of prods) {
@@ -225,10 +245,16 @@ export function generate(now: Date) {
       if (p.name.startsWith("Diya") && (day < "2026-10-20" || day > "2026-11-06")) continue; // seasonal
       const have = stock.get(p.id)!;
       const tgt = target(p, day);
-      const reorderAt = Math.max(p.min * 1.8, tgt * 0.55);
+      const reorderAt = perishable(p) ? tgt : Math.max(p.min * 1.8, tgt * 0.55);
       if (have >= reorderAt) continue;
       const q = wholeUnits(p, tgt - have);
       if (q > 0) items.push({ p, q, cost: priceAt(p, day).buy });
+    }
+    if (key === OVERSTOCK.supplier && day === overstockDay) {
+      const p = prods.find((x) => x.name === OVERSTOCK.product)!;
+      const line = items.find((i) => i.p === p);
+      if (line) line.q += OVERSTOCK.qty;
+      else items.push({ p, q: OVERSTOCK.qty, cost: priceAt(p, day).buy });
     }
     if (items.length === 0 || !isPast(at)) return;
     const purchaseId = randomUUID();
