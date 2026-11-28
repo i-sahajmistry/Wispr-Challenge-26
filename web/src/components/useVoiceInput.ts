@@ -183,7 +183,7 @@ export function useVoiceInput(options: {
   const startBrowser = useCallback(() => {
     const Ctor = getRecognitionCtor();
     if (!Ctor) {
-      callbacks.current.onError("This browser can't recognise speech. Please use Chrome, or type your problem below.");
+      callbacks.current.onError("This browser can't recognise speech. Please use Chrome, or type your question below.");
       return;
     }
     const rec = new Ctor();

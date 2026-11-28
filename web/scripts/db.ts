@@ -1,0 +1,46 @@
+// Database commands for local development. Run from web/:
+//   npm run db:reset   wipe and reseed three months of demo data
+//   npm run db:check   verify stock and balances reconcile, and print demo stats
+// With DATABASE_URL set they act on that database (e.g. the Neon demo database) instead of PGlite.
+// PGlite allows one process at a time: stop `npm run dev` first (the lock file enforces this).
+import { closeDb, getHandle, pgliteDir } from "../src/lib/db";
+import { runChecks, stats } from "../src/lib/db/check";
+import { resetDatabase, seedIfEmpty } from "../src/lib/db/seed";
+
+async function main() {
+  const command = process.argv[2];
+  const { db, driver } = await getHandle({ autoSeed: false });
+  console.log(`Database: ${driver === "neon" ? "Neon (DATABASE_URL)" : `local PGlite (${pgliteDir()})`}`);
+
+  if (command === "reset") {
+    const started = Date.now();
+    const result = await resetDatabase(db);
+    console.log(`Seeded ${result.sales} bills (${result.saleItems} items), ${result.purchases} purchases, ${result.expenses} expenses, ${result.from} → ${result.to} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+  } else if (command === "seed") {
+    console.log((await seedIfEmpty(db)) ? "Seeded an empty database." : "Database already has data; nothing to do (use db:reset to start over).");
+  }
+
+  if (command === "check" || command === "reset") {
+    const results = await runChecks(db);
+    for (const r of results) console.log(`${r.ok ? "✓" : "✗"} ${r.name}${r.ok ? "" : ` (${r.failures} failing, e.g. ${JSON.stringify(r.sample)})`}`);
+    const s = await stats(db);
+    console.log("\nDemo data at a glance:");
+    for (const [name, rows] of Object.entries(s)) {
+      console.log(`\n${name}`);
+      console.table(rows);
+    }
+    if (results.some((r) => !r.ok)) process.exitCode = 1;
+  }
+
+  if (!["reset", "seed", "check"].includes(command)) {
+    console.error("Usage: tsx scripts/db.ts <reset|seed|check>");
+    process.exitCode = 2;
+  }
+  await closeDb();
+}
+
+main().catch(async (error) => {
+  console.error(error instanceof Error ? error.message : error);
+  await closeDb().catch(() => {});
+  process.exit(1);
+});

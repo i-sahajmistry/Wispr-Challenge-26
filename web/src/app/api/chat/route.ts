@@ -4,11 +4,14 @@ import { KEY_REJECTED_MESSAGE, generateText, isKeyRejected, isLlmRateLimited } f
 import { providersFor } from "@/lib/providers";
 import { rateLimit, tooManyRequests } from "@/lib/rateLimit";
 
-// Placeholder assistant for testing speech-to-text and the LLM end to end.
-// The system prompt stays on the server so the deployed app can't be used as a free general LLM proxy.
-const SYSTEM = `You are a helpful voice assistant. The user speaks Hindi, English or Hinglish, transcribed by
-speech recognition, so expect small mistakes. Reply in the language the user used, in one to three short
-sentences that sound natural when read aloud. Never ask for Aadhaar numbers, OTPs, passwords or bank details.`;
+// Placeholder assistant for testing speech-to-text and the LLM end to end, until Stage 2 connects it to
+// the shop's records. The system prompt stays on the server so the deployed app can't be used as a free
+// general LLM proxy.
+const SYSTEM = `You are KaamSaathi, a voice assistant for a small Indian kirana shop owner. The user speaks Hindi,
+English or Hinglish, transcribed by speech recognition, so expect small mistakes. Reply in the language the user
+used, in one to three short sentences that sound natural when read aloud. You cannot see the shop's sales, stock
+or udhar records yet: never make up numbers, names or amounts. If asked for them, say plainly that this is not
+connected yet and suggest checking the Home screen. Never ask for Aadhaar numbers, OTPs, passwords or bank details.`;
 
 const Body = z.object({
   messages: z

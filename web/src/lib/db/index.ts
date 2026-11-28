@@ -1,0 +1,123 @@
+import fs from "node:fs";
+import path from "node:path";
+import type { PgliteDatabase } from "drizzle-orm/pglite";
+import * as schema from "./schema";
+
+/**
+ * One database API, two drivers:
+ * - DATABASE_URL set → Neon Postgres (the deployed demo; Vercel's disk is not persistent).
+ * - otherwise        → PGlite, Postgres in WASM stored in web/.data/pglite (no install, no keys).
+ * The first call migrates and, if the database is empty, seeds three months of demo data.
+ */
+export type DB = PgliteDatabase<typeof schema>;
+export type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
+/** A database or an open transaction: services accept either so they can be composed. */
+export type Executor = DB | Tx;
+
+export { schema };
+
+const MIGRATIONS = path.join(process.cwd(), "drizzle");
+
+type Handle = { db: DB; driver: "neon" | "pglite"; close: () => Promise<void> };
+
+const g = globalThis as unknown as { __kaamDb?: Promise<Handle> };
+
+export function getDb(): Promise<DB> {
+  return getHandle().then((h) => h.db);
+}
+
+export function getHandle(options: { autoSeed?: boolean } = {}): Promise<Handle> {
+  g.__kaamDb ??= open(options.autoSeed ?? process.env.DB_AUTO_SEED !== "false").catch((error) => {
+    g.__kaamDb = undefined; // let the next request retry
+    throw error;
+  });
+  return g.__kaamDb;
+}
+
+export async function closeDb(): Promise<void> {
+  const handle = await g.__kaamDb?.catch(() => null);
+  g.__kaamDb = undefined;
+  await handle?.close();
+}
+
+async function open(autoSeed: boolean): Promise<Handle> {
+  const url = process.env.DATABASE_URL?.trim();
+  const handle = url ? await openNeon(url) : await openPglite();
+  if (autoSeed) {
+    const { seedIfEmpty } = await import("./seed");
+    await seedIfEmpty(handle.db);
+  }
+  return handle;
+}
+
+async function openNeon(url: string): Promise<Handle> {
+  const { Pool } = await import("@neondatabase/serverless");
+  const { drizzle } = await import("drizzle-orm/neon-serverless");
+  const { migrate } = await import("drizzle-orm/neon-serverless/migrator");
+  const pool = new Pool({ connectionString: url });
+  const db = drizzle({ client: pool, schema });
+  await migrate(db, { migrationsFolder: MIGRATIONS });
+  // Same Postgres query API as PGlite; only the driver types differ.
+  return { db: db as unknown as DB, driver: "neon", close: () => pool.end() };
+}
+
+export function pgliteDir(): string {
+  return process.env.PGLITE_DIR || path.join(process.cwd(), ".data", "pglite");
+}
+
+async function openPglite(): Promise<Handle> {
+  const dir = pgliteDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const releaseLock = takeLock(dir);
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const { migrate } = await import("drizzle-orm/pglite/migrator");
+  const client = new PGlite(dir);
+  await client.waitReady;
+  const db = drizzle({ client, schema });
+  await migrate(db, { migrationsFolder: MIGRATIONS });
+  return {
+    db,
+    driver: "pglite",
+    close: async () => {
+      await client.close();
+      releaseLock();
+    },
+  };
+}
+
+/**
+ * PGlite is single-process: the dev server and a script (e.g. db:reset) must not open the
+ * same folder at once or the data can be corrupted. A pid lock file turns that into a clear error.
+ */
+function takeLock(dir: string): () => void {
+  const lockFile = path.join(dir, "..", "pglite.lock");
+  try {
+    const pid = Number(fs.readFileSync(lockFile, "utf8"));
+    if (pid && pid !== process.pid && isAlive(pid)) {
+      throw new Error(
+        `The local database is in use by another process (pid ${pid}), probably the dev server. ` +
+          "Stop it first, or use the app's Reset demo data button.",
+      );
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  fs.writeFileSync(lockFile, String(process.pid));
+  const release = () => {
+    try {
+      if (fs.readFileSync(lockFile, "utf8") === String(process.pid)) fs.unlinkSync(lockFile);
+    } catch {}
+  };
+  process.once("exit", release);
+  return release;
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}

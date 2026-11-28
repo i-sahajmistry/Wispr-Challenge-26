@@ -1,29 +1,43 @@
-import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Inter } from "next/font/google";
+import { connection } from "next/server";
+import { Suspense } from "react";
+import FloatingMic from "@/components/ui/FloatingMic";
+import TopBar from "@/components/ui/TopBar";
+import { getStore } from "@/lib/queries";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
+const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Voice assistant",
-  description: "Voice-first assistant: speech-to-text and an LLM, in Hindi, Hinglish or English.",
+  title: "KaamSaathi",
+  description: "Voice-first shop assistant: sales, stock and udhar, just by speaking.",
 };
+
+export const viewport: Viewport = { themeColor: "#ffffff" };
+
+async function StoreName() {
+  await connection();
+  const store = await getStore();
+  return <>{store?.name ?? "KaamSaathi"}</>;
+}
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html
-      lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
-    >
-      <body className="min-h-full flex flex-col">{children}</body>
+    <html lang="en" className={`${inter.variable} h-full antialiased`}>
+      <body className="flex min-h-full flex-col font-sans">
+        <TopBar
+          storeName={
+            <Suspense fallback="KaamSaathi">
+              <StoreName />
+            </Suspense>
+          }
+        />
+        <div className="flex flex-1 flex-col pb-24">{children}</div>
+        <Suspense fallback={null}>
+          <FloatingMic />
+        </Suspense>
+      </body>
     </html>
   );
 }

@@ -27,65 +27,61 @@ export default function SarvamKeyPanel(props: {
   };
 
   return (
-    <details className="rounded-2xl border border-neutral-200 p-4 text-sm dark:border-neutral-800">
-      <summary className="cursor-pointer font-medium">
+    <div className="flex flex-col gap-3 rounded-xl border border-line bg-page p-4">
+      <p className="text-lg font-semibold">
         Sarvam API key{" "}
-        <span className={activeKey ? "text-green-700 dark:text-green-400" : "text-neutral-500"}>
-          {activeKey ? `· using your key (…${activeKey.slice(-4)})` : "· optional"}
-        </span>
-      </summary>
-      <div className="mt-3 flex flex-col gap-3">
-        <p className="text-neutral-600 dark:text-neutral-300">
-          Paste your own key to use Sarvam for both speech-to-text (Saaras) and form filling (Sarvam-105B). Get one free at{" "}
-          <a className="underline" href="https://dashboard.sarvam.ai" target="_blank" rel="noreferrer">
-            dashboard.sarvam.ai
-          </a>
-          . The key goes only to this app&apos;s server with your requests and is never stored there.
-        </p>
-        {activeKey ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <span>
-              Key ending in <code>…{activeKey.slice(-4)}</code>
-              {remembered ? ", remembered on this device." : ", for this tab only."}
-            </span>
-            <button type="button" onClick={onClear} className="rounded-lg px-3 py-2 font-medium text-red-700 ring-1 ring-red-200 dark:text-red-300 dark:ring-red-900">
-              Remove key
+        <span className={activeKey ? "text-brand-dark" : "font-normal text-faint"}>{activeKey ? `· using your key (…${activeKey.slice(-4)})` : "· optional"}</span>
+      </p>
+      <p className="text-base text-muted">
+        Paste your own key to use Sarvam for both speech-to-text (Saaras) and answers (Sarvam-105B). Get one free at{" "}
+        <a className="font-semibold text-brand-dark underline" href="https://dashboard.sarvam.ai" target="_blank" rel="noreferrer">
+          dashboard.sarvam.ai
+        </a>
+        . The key goes only to this app&apos;s server with your requests and is never stored there.
+      </p>
+      {activeKey ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-base">
+            Key ending in <code>…{activeKey.slice(-4)}</code>
+            {remembered ? ", remembered on this device." : ", for this tab only."}
+          </span>
+          <button type="button" onClick={onClear} className="min-h-12 rounded-xl border border-red-200 bg-card px-4 text-base font-semibold text-danger hover:bg-danger-soft">
+            Remove key
+          </button>
+        </div>
+      ) : (
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+        >
+          <label htmlFor="sarvam-key" className="text-base font-semibold">
+            Your key
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="sarvam-key"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="sk_…"
+              className="min-h-12 min-w-0 flex-1 rounded-xl border border-line bg-card px-4 text-lg outline-none focus:border-brand focus:ring-2 focus:ring-brand-soft"
+            />
+            <button type="submit" disabled={!draft.trim()} className="min-h-12 rounded-xl bg-brand px-5 text-base font-bold text-white hover:bg-brand-dark disabled:opacity-50">
+              Use key
             </button>
           </div>
-        ) : (
-          <form
-            className="flex flex-col gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              save();
-            }}
-          >
-            <label htmlFor="sarvam-key" className="sr-only">
-              Sarvam API key
-            </label>
-            <div className="flex gap-2">
-              <input
-                id="sarvam-key"
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder="sk_…"
-                className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 dark:border-neutral-700 dark:bg-neutral-900"
-              />
-              <button type="submit" disabled={!draft.trim()} className="rounded-lg bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-50">
-                Use key
-              </button>
-            </div>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="h-4 w-4" />
-              Remember on this device (don&apos;t tick on a shared computer)
-            </label>
-            {problem && <p className="text-red-700 dark:text-red-300">{problem}</p>}
-          </form>
-        )}
-      </div>
-    </details>
+          <label className="flex min-h-12 items-center gap-3 text-base">
+            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="h-5 w-5 accent-[var(--color-brand)]" />
+            Remember on this device (don&apos;t tick on a shared computer)
+          </label>
+          {problem && <p className="text-base font-medium text-danger">{problem}</p>}
+        </form>
+      )}
+    </div>
   );
 }

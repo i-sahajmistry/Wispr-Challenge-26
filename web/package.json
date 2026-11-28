@@ -6,10 +6,17 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "db:generate": "drizzle-kit generate",
+    "db:reset": "tsx scripts/db.ts reset",
+    "db:seed": "tsx scripts/db.ts seed",
+    "db:check": "tsx scripts/db.ts check"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
+    "@electric-sql/pglite": "0.5.16",
+    "@neondatabase/serverless": "1.2.0",
+    "drizzle-orm": "0.45.4",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -21,9 +28,11 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "drizzle-kit": "0.31.11",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "tailwindcss": "4.3.3",
+    "tsx": "4.23.15",
     "typescript": "^5"
   }
 }

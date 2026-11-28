@@ -1,0 +1,306 @@
+import "server-only";
+import { sql, type SQL } from "drizzle-orm";
+import { getDb } from "@/lib/db";
+import { addDays, istDate, istDayStart } from "@/lib/time";
+
+// Read-only queries shared by the pages and (in Stage 2) the assistant's answers.
+// All numbers come from stored records; money stays in paise until it is displayed.
+
+async function rows<T>(query: SQL): Promise<T[]> {
+  const db = await getDb();
+  const res = (await db.execute(query)) as unknown as { rows: T[] };
+  return res.rows;
+}
+const n = (v: unknown) => Number(v ?? 0);
+const iso = (d: Date) => d.toISOString();
+
+export async function getStore() {
+  const [store] = await rows<{ name: string; city: string; phone: string | null }>(sql`select name, city, phone from stores limit 1`);
+  return store ?? null;
+}
+
+export type PeriodSummary = {
+  salesPaise: number;
+  bills: number;
+  cashPaise: number;
+  upiPaise: number;
+  udharGivenPaise: number;
+  repaidCashPaise: number;
+  repaidUpiPaise: number;
+  collectedPaise: number;
+  expensesPaise: number;
+  grossProfitPaise: number;
+  grossProfitEstimated: boolean;
+};
+
+/**
+ * Sales, money collected, udhar and estimated gross profit for [start, end).
+ * Revenue includes udhar; money collected (cash + UPI, incl. repayments) is reported separately.
+ * Gross profit = item revenue − cost at time of sale. Lump-sum udhar without items uses the
+ * shop's 30-day margin, so the figure is marked as estimated when such sales are present.
+ */
+export async function getPeriodSummary(start: Date, end: Date): Promise<PeriodSummary> {
+  const s = iso(start);
+  const e = iso(end);
+  const [sales] = await rows<Record<string, string>>(sql`
+    select coalesce(sum(total_paise), 0) as sales, count(*) as bills,
+           coalesce(sum(paid_paise) filter (where payment_method in ('cash', 'mixed')), 0) as cash,
+           coalesce(sum(paid_paise) filter (where payment_method = 'upi'), 0) as upi,
+           coalesce(sum(total_paise - paid_paise), 0) as udhar,
+           coalesce(sum(total_paise) filter (where not has_items), 0) as itemless
+    from sales where created_at >= ${s}::timestamptz and created_at < ${e}::timestamptz`);
+  const [repaid] = await rows<Record<string, string>>(sql`
+    select coalesce(-sum(amount_paise) filter (where method = 'cash'), 0) as cash,
+           coalesce(-sum(amount_paise) filter (where method = 'upi'), 0) as upi
+    from customer_ledger where type = 'repayment' and created_at >= ${s}::timestamptz and created_at < ${e}::timestamptz`);
+  const [exp] = await rows<Record<string, string>>(sql`
+    select coalesce(sum(amount_paise), 0) as total from expenses where created_at >= ${s}::timestamptz and created_at < ${e}::timestamptz`);
+  const [gp] = await rows<Record<string, string>>(sql`
+    select coalesce(sum(i.total_paise - round(i.quantity * i.cost_price_paise)), 0) as gp
+    from sale_items i join sales s on s.id = i.sale_id
+    where s.created_at >= ${s}::timestamptz and s.created_at < ${e}::timestamptz`);
+  const itemless = n(sales.itemless);
+  let estimate = 0;
+  if (itemless > 0) {
+    const [m] = await rows<Record<string, string>>(sql`
+      select coalesce(sum(i.total_paise - round(i.quantity * i.cost_price_paise))::float / nullif(sum(i.total_paise), 0), 0.1) as margin
+      from sale_items i join sales s on s.id = i.sale_id where s.created_at >= now() - interval '30 days'`);
+    estimate = Math.round(itemless * n(m.margin));
+  }
+  const repaidCash = n(repaid.cash);
+  const repaidUpi = n(repaid.upi);
+  return {
+    salesPaise: n(sales.sales),
+    bills: n(sales.bills),
+    cashPaise: n(sales.cash),
+    upiPaise: n(sales.upi),
+    udharGivenPaise: n(sales.udhar),
+    repaidCashPaise: repaidCash,
+    repaidUpiPaise: repaidUpi,
+    collectedPaise: n(sales.cash) + n(sales.upi) + repaidCash + repaidUpi,
+    expensesPaise: n(exp.total),
+    grossProfitPaise: n(gp.gp) + estimate,
+    grossProfitEstimated: itemless > 0,
+  };
+}
+
+export function dayRange(day: string) {
+  return { start: istDayStart(day), end: istDayStart(addDays(day, 1)) };
+}
+
+/** Today's summary plus sales up to the same time yesterday, for a fair "vs yesterday". */
+export async function getTodayOverview(now = new Date()) {
+  const today = istDate(now);
+  const { start, end } = dayRange(today);
+  const summary = await getPeriodSummary(start, end);
+  const yStart = istDayStart(addDays(today, -1));
+  const [y] = await rows<Record<string, string>>(sql`
+    select coalesce(sum(total_paise), 0) as sales from sales
+    where created_at >= ${iso(yStart)}::timestamptz and created_at < ${iso(new Date(now.getTime() - 86_400_000))}::timestamptz`);
+  return { day: today, ...summary, yesterdaySoFarPaise: n(y.sales) };
+}
+
+export async function getUdharSummary() {
+  const [r] = await rows<Record<string, string>>(sql`
+    select count(*) as customers, coalesce(sum(balance), 0) as total
+    from (select customer_id, sum(amount_paise) as balance from customer_ledger group by customer_id having sum(amount_paise) > 0) t`);
+  return { customers: n(r.customers), totalPaise: n(r.total) };
+}
+
+export type LowStockItem = { id: string; name: string; quantity: number; minStock: number; unit: string; category: string };
+
+export async function getLowStock(limit = 100): Promise<LowStockItem[]> {
+  const r = await rows<Record<string, string>>(sql`
+    select id, name, quantity, min_stock, unit, category from products
+    where is_active and quantity < min_stock
+    order by quantity / nullif(min_stock, 0) asc, name limit ${limit}`);
+  return r.map((p) => ({ id: p.id, name: p.name, quantity: n(p.quantity), minStock: n(p.min_stock), unit: p.unit, category: p.category }));
+}
+
+export type Activity = {
+  id: string;
+  kind: "sale" | "payment" | "purchase" | "expense";
+  at: string;
+  title: string;
+  detail: string;
+  amountPaise: number;
+  method: string | null;
+  href: string | null;
+};
+
+/** Latest bills, repayments, supplier deliveries and expenses, newest first. */
+export async function getRecentActivity(limit = 8): Promise<Activity[]> {
+  const r = await rows<Record<string, string | null>>(sql`
+    select * from (
+      select s.id, 'sale' as kind, s.created_at as at, coalesce(c.name, 'Walk-in customer') as title,
+             case when s.has_items then (select count(*) from sale_items i where i.sale_id = s.id)::text else '' end as detail,
+             s.total_paise as amount, s.payment_method::text as method, s.customer_id
+      from sales s left join customers c on c.id = s.customer_id
+      union all
+      select l.id, 'payment', l.created_at, c.name, l.description, -l.amount_paise, l.method::text, l.customer_id
+      from customer_ledger l join customers c on c.id = l.customer_id where l.type = 'repayment'
+      union all
+      select p.id, 'purchase', p.created_at, sp.name, (select count(*) from purchase_items i where i.purchase_id = p.id)::text, p.total_paise, null, null
+      from purchases p join suppliers sp on sp.id = p.supplier_id
+      union all
+      select e.id, 'expense', e.created_at, coalesce(e.description, e.category::text), e.category::text, e.amount_paise, null, null
+      from expenses e
+    ) t order by at desc limit ${limit}`);
+  return r.map((a) => ({
+    id: a.id!,
+    kind: a.kind as Activity["kind"],
+    at: new Date(a.at!).toISOString(),
+    title: a.title!,
+    detail: a.detail ?? "",
+    amountPaise: n(a.amount),
+    method: a.method,
+    href: a.kind === "sale" ? `/sales/${a.id}` : a.kind === "payment" && a.customer_id ? `/customers/${a.customer_id}` : null,
+  }));
+}
+
+export type InventoryItem = {
+  id: string;
+  name: string;
+  category: string;
+  unit: string;
+  quantity: number;
+  minStock: number;
+  purchasePricePaise: number;
+  sellingPricePaise: number;
+  supplier: string | null;
+};
+
+export async function getInventory(): Promise<InventoryItem[]> {
+  const r = await rows<Record<string, string | null>>(sql`
+    select p.id, p.name, p.category, p.unit, p.quantity, p.min_stock, p.purchase_price_paise, p.selling_price_paise, s.name as supplier
+    from products p left join suppliers s on s.id = p.supplier_id where p.is_active order by p.category, p.name`);
+  return r.map((p) => ({
+    id: p.id!,
+    name: p.name!,
+    category: p.category!,
+    unit: p.unit!,
+    quantity: n(p.quantity),
+    minStock: n(p.min_stock),
+    purchasePricePaise: n(p.purchase_price_paise),
+    sellingPricePaise: n(p.selling_price_paise),
+    supplier: p.supplier,
+  }));
+}
+
+export type CustomerRow = { id: string; name: string; phone: string | null; balancePaise: number; lastVisit: string | null; lastPayment: string | null };
+
+export async function getCustomers(): Promise<CustomerRow[]> {
+  const r = await rows<Record<string, string | null>>(sql`
+    select c.id, c.name, c.phone,
+           coalesce((select sum(amount_paise) from customer_ledger l where l.customer_id = c.id), 0) as balance,
+           (select max(created_at) from sales s where s.customer_id = c.id) as last_visit,
+           (select max(created_at) from customer_ledger l where l.customer_id = c.id and l.type = 'repayment') as last_payment
+    from customers c order by balance desc, c.name`);
+  return r.map((c) => ({
+    id: c.id!,
+    name: c.name!,
+    phone: c.phone,
+    balancePaise: n(c.balance),
+    lastVisit: c.last_visit ? new Date(c.last_visit).toISOString() : null,
+    lastPayment: c.last_payment ? new Date(c.last_payment).toISOString() : null,
+  }));
+}
+
+export type LedgerRow = { id: string; at: string; description: string; debitPaise: number; creditPaise: number; balancePaise: number; saleId: string | null; hasItems: boolean };
+
+/** One customer's khata: every udhar and repayment with a running balance (oldest first). */
+export async function getCustomerLedger(customerId: string) {
+  const [customer] = await rows<Record<string, string | null>>(sql`select id, name, phone, notes, created_at from customers where id = ${customerId}`);
+  if (!customer) return null;
+  const r = await rows<Record<string, string | null | boolean>>(sql`
+    select l.id, l.created_at, l.description, l.amount_paise, l.reference_id, coalesce(s.has_items, false) as has_items,
+           sum(l.amount_paise) over (order by l.created_at, l.amount_paise desc rows between unbounded preceding and current row) as running
+    from customer_ledger l left join sales s on s.id = l.reference_id
+    where l.customer_id = ${customerId} order by l.created_at, l.amount_paise desc`);
+  const ledger: LedgerRow[] = r.map((l) => ({
+    id: l.id as string,
+    at: new Date(l.created_at as string).toISOString(),
+    description: l.description as string,
+    debitPaise: n(l.amount_paise) > 0 ? n(l.amount_paise) : 0,
+    creditPaise: n(l.amount_paise) < 0 ? -n(l.amount_paise) : 0,
+    balancePaise: n(l.running),
+    saleId: (l.reference_id as string | null) ?? null,
+    hasItems: Boolean(l.has_items),
+  }));
+  const [visits] = await rows<Record<string, string>>(sql`
+    select count(*) as bills, coalesce(sum(total_paise), 0) as spent from sales where customer_id = ${customerId}`);
+  return {
+    customer: { id: customer.id!, name: customer.name!, phone: customer.phone, notes: customer.notes },
+    ledger,
+    balancePaise: ledger.length ? ledger[ledger.length - 1].balancePaise : 0,
+    totalUdharPaise: ledger.reduce((s, l) => s + l.debitPaise, 0),
+    totalPaidPaise: ledger.reduce((s, l) => s + l.creditPaise, 0),
+    bills: n(visits.bills),
+    spentPaise: n(visits.spent),
+  };
+}
+
+/** Daily sales for the last `days` days (India dates), zero-filled. */
+export async function getDailySales(days = 30, now = new Date()) {
+  const today = istDate(now);
+  const first = addDays(today, -(days - 1));
+  const r = await rows<Record<string, string>>(sql`
+    select to_char(d, 'YYYY-MM-DD') as day, coalesce(sum(s.total_paise), 0) as total, count(s.id) as bills
+    from generate_series(${first}::date, ${today}::date, interval '1 day') d
+    left join sales s on (s.created_at at time zone 'Asia/Kolkata')::date = d::date
+    group by d order by d`);
+  return r.map((d) => ({ day: d.day, totalPaise: n(d.total), bills: n(d.bills) }));
+}
+
+export type BillRow = { id: string; at: string; customer: string | null; customerId: string | null; items: number; method: string; totalPaise: number; paidPaise: number };
+
+export async function getBillsForDay(day: string): Promise<BillRow[]> {
+  const { start, end } = dayRange(day);
+  const r = await rows<Record<string, string | null>>(sql`
+    select s.id, s.created_at, c.name as customer, s.customer_id, s.payment_method, s.total_paise, s.paid_paise,
+           (select count(*) from sale_items i where i.sale_id = s.id) as items
+    from sales s left join customers c on c.id = s.customer_id
+    where s.created_at >= ${iso(start)}::timestamptz and s.created_at < ${iso(end)}::timestamptz order by s.created_at desc`);
+  return r.map((b) => ({
+    id: b.id!,
+    at: new Date(b.created_at!).toISOString(),
+    customer: b.customer,
+    customerId: b.customer_id,
+    items: n(b.items),
+    method: b.payment_method!,
+    totalPaise: n(b.total_paise),
+    paidPaise: n(b.paid_paise),
+  }));
+}
+
+/** Best sellers by revenue in [start, end). */
+export async function getTopProducts(start: Date, end: Date, limit = 5) {
+  const r = await rows<Record<string, string>>(sql`
+    select p.name, p.unit, sum(i.quantity) as qty, sum(i.total_paise) as revenue
+    from sale_items i join sales s on s.id = i.sale_id join products p on p.id = i.product_id
+    where s.created_at >= ${iso(start)}::timestamptz and s.created_at < ${iso(end)}::timestamptz
+    group by p.id order by revenue desc limit ${limit}`);
+  return r.map((p) => ({ name: p.name, unit: p.unit, quantity: n(p.qty), revenuePaise: n(p.revenue) }));
+}
+
+export async function getBill(id: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  const [bill] = await rows<Record<string, string | null | boolean>>(sql`
+    select s.*, c.name as customer from sales s left join customers c on c.id = s.customer_id where s.id = ${id}`);
+  if (!bill) return null;
+  const items = await rows<Record<string, string>>(sql`
+    select p.name, p.unit, i.quantity, i.unit_price_paise, i.total_paise
+    from sale_items i join products p on p.id = i.product_id where i.sale_id = ${id} order by p.name`);
+  return {
+    id: bill.id as string,
+    at: new Date(bill.created_at as string).toISOString(),
+    customer: bill.customer as string | null,
+    customerId: bill.customer_id as string | null,
+    method: bill.payment_method as string,
+    totalPaise: n(bill.total_paise),
+    paidPaise: n(bill.paid_paise),
+    note: bill.note as string | null,
+    hasItems: Boolean(bill.has_items),
+    items: items.map((i) => ({ name: i.name, unit: i.unit, quantity: n(i.quantity), unitPricePaise: n(i.unit_price_paise), totalPaise: n(i.total_paise) })),
+  };
+}

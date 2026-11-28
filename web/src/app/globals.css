@@ -1,26 +1,45 @@
 @import "tailwindcss";
 
+/*
+ * KaamSaathi theme: bright daylight mode for harsh shop lighting. Colours are functional:
+ * green = main action / success / paid, navy = text, amber = low stock, red = overdue / error.
+ */
+@theme {
+  --color-page: #f8fafc;
+  --color-card: #ffffff;
+  --color-line: #e2e8f0;
+  --color-ink: #1e293b;
+  --color-muted: #475569;
+  --color-faint: #64748b;
+  --color-brand: #059669;
+  --color-brand-dark: #047857;
+  --color-brand-soft: #d1fae5;
+  --color-warn: #b45309; /* #D97706 is too light for text on white; this darker amber passes 4.5:1 */
+  --color-warn-mark: #d97706;
+  --color-warn-soft: #fef3c7;
+  --color-danger: #dc2626;
+  --color-danger-soft: #fee2e2;
+  --color-info-soft: #e0f2fe;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+}
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  color-scheme: light;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-page);
+  color: var(--color-ink);
+  font-size: 1.125rem; /* 18px body text */
+  line-height: 1.55;
+}
+
+/* Prices and stock counts line up in columns. */
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-brand);
+  outline-offset: 2px;
 }

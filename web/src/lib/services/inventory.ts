@@ -1,0 +1,93 @@
+import { eq, sql } from "drizzle-orm";
+import { schema, type Executor, type Tx } from "@/lib/db";
+import { roundQty } from "@/lib/money";
+import { ServiceError, assertPositivePaise, assertPositiveQty } from "@/lib/services/errors";
+
+const { products, inventoryMovements } = schema;
+type Unit = (typeof schema.unitEnum.enumValues)[number];
+
+export type NewProduct = {
+  name: string;
+  category: string;
+  unit: Unit;
+  purchasePricePaise: number;
+  sellingPricePaise: number;
+  openingQty?: number;
+  minStock?: number;
+  aliases?: string[];
+  supplierId?: string | null;
+};
+
+export async function addProduct(ex: Executor, input: NewProduct) {
+  const name = input.name.trim();
+  if (!name) throw new ServiceError("invalid", "Product name is required.");
+  assertPositivePaise(input.sellingPricePaise, "Selling price");
+  assertPositivePaise(input.purchasePricePaise, "Purchase price");
+  const openingQty = roundQty(input.openingQty ?? 0);
+  if (openingQty < 0) throw new ServiceError("invalid", "Opening stock cannot be negative.");
+
+  return ex.transaction(async (tx) => {
+    const [product] = await tx
+      .insert(products)
+      .values({
+        name,
+        category: input.category,
+        unit: input.unit,
+        purchasePricePaise: input.purchasePricePaise,
+        sellingPricePaise: input.sellingPricePaise,
+        minStock: input.minStock ?? 0,
+        aliases: input.aliases ?? [],
+        supplierId: input.supplierId ?? null,
+      })
+      .returning();
+    if (openingQty > 0) await moveStock(tx, { productId: product.id, change: openingQty, reason: "opening" });
+    return { ...product, quantity: openingQty };
+  });
+}
+
+/**
+ * The only way stock changes: writes a movement and updates the cached quantity together.
+ * Call inside a transaction. Refuses to go below zero.
+ */
+export async function moveStock(
+  tx: Tx,
+  m: { productId: string; change: number; reason: "opening" | "sale" | "purchase" | "adjustment"; referenceId?: string; note?: string; at?: Date },
+) {
+  const change = roundQty(m.change);
+  const [row] = await tx
+    .update(products)
+    .set({ quantity: sql`${products.quantity} + ${change}`, updatedAt: m.at ?? new Date() })
+    .where(eq(products.id, m.productId))
+    .returning({ quantity: products.quantity, name: products.name, unit: products.unit });
+  if (!row) throw new ServiceError("not_found", "Product not found.");
+  if (row.quantity < 0) {
+    throw new ServiceError("insufficient_stock", `Only ${roundQty(row.quantity - change)} ${row.unit} of ${row.name} in stock.`, {
+      available: roundQty(row.quantity - change),
+    });
+  }
+  await tx.insert(inventoryMovements).values({
+    productId: m.productId,
+    changeQty: change,
+    reason: m.reason,
+    referenceId: m.referenceId,
+    note: m.note,
+    ...(m.at ? { createdAt: m.at } : {}),
+  });
+  return roundQty(row.quantity);
+}
+
+/** "10 kilo cheeni stock mein add karo" (stock received outside a recorded purchase). */
+export async function addStock(ex: Executor, input: { productId: string; quantity: number; note?: string }) {
+  assertPositiveQty(input.quantity);
+  return ex.transaction((tx) =>
+    moveStock(tx, { productId: input.productId, change: input.quantity, reason: "adjustment", note: input.note ?? "Stock added" }),
+  );
+}
+
+/** "Doodh 2 litre kam kar do" (damage, own use, counting correction). */
+export async function reduceStock(ex: Executor, input: { productId: string; quantity: number; note?: string }) {
+  assertPositiveQty(input.quantity);
+  return ex.transaction((tx) =>
+    moveStock(tx, { productId: input.productId, change: -input.quantity, reason: "adjustment", note: input.note ?? "Stock reduced" }),
+  );
+}

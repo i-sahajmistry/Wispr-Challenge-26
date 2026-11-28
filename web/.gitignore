@@ -42,3 +42,6 @@ next-env.d.ts
 
 # Allow the env template
 !.env.example
+
+# local PGlite database (npm run db:reset recreates it)
+/.data/

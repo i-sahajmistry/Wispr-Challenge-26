@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import SarvamKeyPanel from "@/components/SarvamKeyPanel";
 import { canSpeak, speak, stopSpeaking, warmUpVoices } from "@/components/speak";
+import { MicIcon } from "@/components/ui/icons";
 import { useSarvamKey } from "@/components/useSarvamKey";
 import { useVoiceInput, type SpeechProvider } from "@/components/useVoiceInput";
 import { MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS } from "@/lib/limits";
@@ -15,12 +16,16 @@ const LANGS = [
   { code: "hi-IN", label: "हिंदी / Hinglish" },
   { code: "en-IN", label: "English" },
 ];
+const SUGGESTIONS: Record<string, string[]> = {
+  default: ["Aaj kitni sale hui?", "Maggi ka stock kitna hai?", "Sunita ka kitna udhaar hai?"],
+  sale: ["2 kilo chawal aur ek Maggi, cash mein", "Sunita ko 500 ka saamaan udhaar diya", "Ek Amul doodh, UPI se"],
+};
 
 /**
- * Minimal voice-first shell: speak → speech-to-text → LLM → reply read aloud.
- * A starting point for the next product; swap /api/chat's prompt for the real task.
+ * The assistant screen: speak → speech-to-text → LLM → reply read aloud.
+ * `initialQuery` sends a "Try saying" example straight away; `autoListen` opens the mic on arrival.
  */
-export default function VoiceChat() {
+export default function VoiceChat({ initialQuery, autoListen, task }: { initialQuery?: string; autoListen?: boolean; task?: string }) {
   const [health, setHealth] = useState<Health | null>(null);
   const [lang, setLang] = useState("hi-IN");
   const [messages, setMessages] = useState<Message[]>([]);
@@ -31,6 +36,7 @@ export default function VoiceChat() {
   const [speaking, setSpeaking] = useState(false);
   const sarvam = useSarvamKey();
   const endRef = useRef<HTMLDivElement>(null);
+  const started = useRef(false);
 
   useEffect(() => {
     warmUpVoices();
@@ -43,7 +49,7 @@ export default function VoiceChat() {
   useEffect(() => {
     // Braces matter: newer browsers return a Promise from scrollIntoView, which an effect must not return.
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages]);
+  }, [messages, busy]);
 
   const send = useCallback(
     async (text: string) => {
@@ -85,8 +91,30 @@ export default function VoiceChat() {
     onError: setError,
   });
 
+  // Arriving from a "Try saying" chip or the big mic: act once, as soon as the providers are known.
+  useEffect(() => {
+    if (!health || started.current || (!initialQuery && !autoListen)) return;
+    // Deferred so the first render with the known providers has committed (and React strict mode's
+    // double effect run is cancelled cleanly).
+    const t = setTimeout(() => {
+      started.current = true;
+      if (initialQuery) void send(initialQuery);
+      else voice.start();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [health, initialQuery, autoListen, send, voice]);
+
   const recording = voice.state === "recording";
   const processing = voice.state === "processing" || busy;
+  const status = recording
+    ? `Sun raha hoon… ruk jaiye ya tap karke khatam kariye (${voice.secondsLeft}s)`
+    : voice.state === "processing"
+      ? "Samajh raha hoon…"
+      : busy
+        ? "Soch raha hoon…"
+        : speaking
+          ? "Bol raha hoon…"
+          : "Tap and speak";
   const providerLine = !health
     ? ""
     : sarvam.key
@@ -94,19 +122,19 @@ export default function VoiceChat() {
       : `Speech: ${STT_LABELS[health.speechToText] ?? health.speechToText} · LLM: ${
           health.llm === "demo" ? "demo mode" : health.llm === "claude" ? "Claude" : health.llm
         }`;
+  const suggestions = SUGGESTIONS[task === "sale" ? "sale" : "default"];
 
   return (
-    <main className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-5 px-4 py-6 sm:py-10">
-      <header className="flex flex-col gap-1 text-center">
-        <h1 className="text-3xl font-bold">Voice assistant</h1>
-        <p className="text-base text-neutral-600 dark:text-neutral-300">Speak in Hindi, Hinglish or English.</p>
-        {providerLine && <p className="mt-1 text-xs text-neutral-500">{providerLine}</p>}
-      </header>
+    <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8">
+      <div className="flex flex-col gap-1">
+        <h1 className="text-[28px] font-bold leading-tight sm:text-[32px]">{task === "sale" ? "Record a Sale" : "Bolo, main sun raha hoon"}</h1>
+        <p className="text-lg text-muted">
+          {task === "sale" ? "Items, quantity aur payment boliye. Save karne se pehle hum aapse poochhenge." : "Hindi, Hinglish ya English mein boliye."}
+        </p>
+      </div>
 
-      <SarvamKeyPanel activeKey={sarvam.key} remembered={sarvam.remembered} onSave={sarvam.save} onClear={sarvam.clear} />
-
-      <section className="flex flex-col items-center gap-3 rounded-2xl bg-blue-50 p-5 dark:bg-blue-950/40">
-        <div className="flex gap-2" role="radiogroup" aria-label="Language">
+      <section className="flex flex-col items-center gap-4 rounded-3xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-white to-emerald-50 p-6 shadow-sm sm:p-8">
+        <div className="flex flex-wrap justify-center gap-2" role="radiogroup" aria-label="Language">
           {LANGS.map((l) => (
             <button
               key={l.code}
@@ -115,10 +143,8 @@ export default function VoiceChat() {
               aria-checked={lang === l.code}
               disabled={recording}
               onClick={() => setLang(l.code)}
-              className={`rounded-full px-4 py-2 text-sm font-medium ${
-                lang === l.code
-                  ? "bg-blue-700 text-white"
-                  : "bg-white text-blue-800 ring-1 ring-blue-200 dark:bg-neutral-900 dark:text-blue-200 dark:ring-blue-800"
+              className={`min-h-12 rounded-full border px-5 text-base font-semibold transition ${
+                lang === l.code ? "border-brand bg-brand text-white" : "border-line bg-card text-ink hover:border-brand"
               }`}
             >
               {l.label}
@@ -135,87 +161,88 @@ export default function VoiceChat() {
           }}
           disabled={!health || processing}
           aria-pressed={recording}
-          aria-label={recording ? "Stop speaking" : "Start speaking"}
-          className={`relative flex h-28 w-28 items-center justify-center rounded-full text-white shadow-lg transition focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-300 disabled:opacity-50 ${
-            recording ? "bg-red-600" : "bg-blue-700 hover:bg-blue-800"
+          aria-label={recording ? "Stop listening" : "Tap and speak"}
+          className={`relative flex h-36 w-36 items-center justify-center rounded-full text-white shadow-xl transition disabled:opacity-60 ${
+            recording ? "bg-danger shadow-red-900/25" : "bg-brand shadow-emerald-900/25 hover:scale-[1.03] hover:bg-brand-dark"
           }`}
         >
-          {recording && <span className="absolute inset-0 animate-ping rounded-full bg-red-500 opacity-30" />}
-          {recording ? (
-            <span className="h-9 w-9 rounded-md bg-white" aria-hidden="true" />
-          ) : (
-            <svg viewBox="0 0 24 24" className="h-12 w-12" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <rect x="9" y="3" width="6" height="11" rx="3" />
-              <path d="M5 11a7 7 0 0 0 14 0M12 18v3" strokeLinecap="round" />
-            </svg>
-          )}
+          {recording && <span className="absolute inset-0 animate-ping rounded-full bg-danger opacity-25" />}
+          {recording ? <span className="relative h-11 w-11 rounded-lg bg-white" aria-hidden="true" /> : <MicIcon size={64} className="relative" />}
         </button>
-        <p className="min-h-6 text-center text-base font-medium" aria-live="polite">
-          {recording
-            ? `Listening… pause or tap to finish (${voice.secondsLeft}s)`
-            : voice.state === "processing"
-              ? "Understanding your voice…"
-              : busy
-                ? "Thinking…"
-                : speaking
-                  ? "Speaking…"
-                  : "Tap and speak"}
+        <p className="min-h-7 text-center text-xl font-bold" aria-live="polite">
+          {status}
         </p>
-        {recording && voice.liveText && (
-          <p className="w-full rounded-lg bg-white p-3 text-left text-base dark:bg-neutral-900">{voice.liveText}</p>
-        )}
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={readAloud} onChange={(e) => setReadAloud(e.target.checked)} className="h-5 w-5" />
-          Read replies aloud
-        </label>
-        <p className="text-center text-xs text-neutral-500">🔒 Audio is not stored. Never share Aadhaar numbers, OTPs or passwords.</p>
+        {recording && voice.liveText && <p className="w-full rounded-xl border border-line bg-card p-4 text-lg">{voice.liveText}</p>}
+        <p className="text-center text-base text-muted">🔒 Audio save nahi hota. OTP, bank details ya Aadhaar kabhi share na karein.</p>
       </section>
 
       {error && (
-        <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-800 dark:bg-red-950/50 dark:text-red-200">
+        <p role="alert" className="rounded-xl border border-red-200 bg-danger-soft p-4 text-lg font-medium text-danger">
           {error}
         </p>
       )}
 
-      {messages.length > 0 && (
+      {messages.length === 0 ? (
+        <section aria-label="Try saying" className="flex flex-col gap-2">
+          <p className="text-base font-semibold text-muted">Try saying:</p>
+          <div className="flex flex-wrap gap-2">
+            {suggestions.map((s) => (
+              <button
+                key={s}
+                type="button"
+                disabled={!health || processing}
+                onClick={() => void send(s)}
+                className="min-h-12 rounded-full border border-line bg-card px-4 text-base font-medium shadow-sm hover:border-brand disabled:opacity-60"
+              >
+                “{s}”
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : (
         <section className="flex flex-col gap-3" aria-label="Conversation">
           {messages.map((m, i) => (
             <p
               key={i}
-              className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2 text-base ${
-                m.role === "user"
-                  ? "self-end bg-blue-700 text-white"
-                  : "self-start bg-neutral-100 text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100"
+              className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-5 py-3 text-lg ${
+                m.role === "user" ? "self-end rounded-br-md bg-brand text-white" : "self-start rounded-bl-md border border-line bg-card text-ink shadow-sm"
               }`}
             >
               {m.content}
             </p>
           ))}
+          {busy && (
+            <p className="self-start rounded-2xl rounded-bl-md border border-line bg-card px-5 py-3 text-lg text-muted" aria-hidden="true">
+              …
+            </p>
+          )}
           <div ref={endRef} />
         </section>
       )}
 
       <form
-        className="flex gap-2"
+        className="flex flex-col gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           void send(draft);
         }}
       >
-        <label htmlFor="message" className="sr-only">
-          Type a message
+        <label htmlFor="message" className="text-base font-semibold">
+          Or type here
         </label>
-        <input
-          id="message"
-          value={draft}
-          maxLength={MAX_MESSAGE_CHARS}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder="Or type here…"
-          className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 dark:border-neutral-700 dark:bg-neutral-900"
-        />
-        <button type="submit" disabled={busy || !draft.trim()} className="rounded-lg bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-50">
-          Send
-        </button>
+        <div className="flex gap-2">
+          <input
+            id="message"
+            value={draft}
+            maxLength={MAX_MESSAGE_CHARS}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="e.g. Aaj kitni sale hui?"
+            className="min-h-14 min-w-0 flex-1 rounded-xl border border-line bg-card px-4 text-lg outline-none focus:border-brand focus:ring-2 focus:ring-brand-soft"
+          />
+          <button type="submit" disabled={busy || !draft.trim()} className="min-h-14 rounded-xl bg-brand px-6 text-lg font-bold text-white hover:bg-brand-dark disabled:opacity-50">
+            Send
+          </button>
+        </div>
         {messages.length > 0 && (
           <button
             type="button"
@@ -224,12 +251,24 @@ export default function VoiceChat() {
               setMessages([]);
               setError("");
             }}
-            className="rounded-lg px-3 py-2 font-medium ring-1 ring-neutral-300 dark:ring-neutral-700"
+            className="min-h-12 self-start rounded-xl border border-line bg-card px-4 text-base font-semibold hover:border-brand"
           >
-            Clear
+            Start over
           </button>
         )}
       </form>
+
+      <details className="rounded-2xl border border-line bg-card p-5">
+        <summary className="flex min-h-12 cursor-pointer items-center text-lg font-semibold">Voice settings</summary>
+        <div className="mt-3 flex flex-col gap-4">
+          <label className="flex min-h-12 items-center gap-3 text-lg">
+            <input type="checkbox" checked={readAloud} onChange={(e) => setReadAloud(e.target.checked)} className="h-6 w-6 accent-[var(--color-brand)]" />
+            Read replies aloud
+          </label>
+          <SarvamKeyPanel activeKey={sarvam.key} remembered={sarvam.remembered} onSave={sarvam.save} onClear={sarvam.clear} />
+          {providerLine && <p className="text-base text-faint">{providerLine}</p>}
+        </div>
+      </details>
     </main>
   );
 }
