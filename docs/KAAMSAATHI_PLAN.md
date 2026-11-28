@@ -5,23 +5,39 @@ The PRD is not final; this plan builds only the P0 demo flow first and lists eve
 as optional or deferred. Update this file when the final docs land.
 
 **Deadline:** Monday 30 Nov 2026, end of day (GitHub repo, ≤3 min YouTube demo, pitch deck PDF, optional live link).
-**Today:** Saturday 28 Nov. That leaves about 2.5 working days, so scope is the main risk.
+**Today:** Saturday 28 Nov. Stages 0–1 are done; about 2 working days remain, so scope is the main risk.
 
 ---
 
-## 1. What we build (and what we don't)
+## 1. The basic app: core features
 
-The demo must prove one thing: **the assistant runs the shop's books from speech, using real records, and asks before it changes anything.**
+The basic app lets a shop owner **keep all the shop's details just by speaking naturally**, and
+then shows what those records mean. More features will be built on top of these later. Everything
+below is P0 for the prototype.
+
+| # | Core feature | Owner says (examples) | What the app does |
+|---|---|---|---|
+| 1 | **Record what was sold, by voice** | "2 kilo chawal aur ek Maggi, cash mein" · "Sunita ko 500 ka saamaan udhaar" | Builds a bill from the catalog prices, shows a preview, and on Confirm saves the sale, **deducts stock** and **adds to revenue** (and udhar, if on credit), all in one transaction |
+| 2 | **Record what came into stock, by voice** | "Sharma Traders se 20 kilo cheeni aayi, 900 rupaye diye" · "50 Parle-G aaye" | Previews and saves a purchase: **adds stock**, records the supplier and amount paid, and updates the buying price if a new one is said |
+| 3 | **Low-stock alerts** | "Kya khatam hone wala hai?" | Home and Stock pages list items below their minimum, and the assistant can read them out |
+| 4 | **Daily, weekly and monthly revenue** | "Aaj kitni sale hui?" · "Is hafte ki kamai?" · "Pichhle mahine se zyada hua?" | Report page with Day / Week / Month views: sales, money received (cash/UPI), udhar given, estimated profit, and comparison with the previous period |
+| 5 | **Predictions: revenue and restocking** | "Is mahine kitni sale hogi?" · "Cheeni kab khatam hogi?" · "Kal kya mangwana hai?" | Statistical forecasts from the shop's own history: expected revenue for the coming days and month, days of stock left per item, and a suggested order list per supplier (see §5) |
+
+Supporting pieces that the core features need: udhar and repayments (credit sales create them),
+customers and products created on the fly by voice, and confirm-before-save for every write.
+
+### Scope for Monday
+
+The demo must prove one thing: **the assistant runs the shop's books from speech, using real records, asks before it changes anything, and tells the owner what is coming.**
 
 | In scope (P0, must work end to end) | Maybe, if time (P1) | Out of scope for Monday |
 |---|---|---|
-| Voice/text assistant with intent → preview → confirm → save | Expenses (voice + list) | Login, users, roles, multi-store |
-| Record sale (items, cash/UPI/credit, stock deducted) | Reminders (create by voice, list) | Real WhatsApp API (a `wa.me` link is fine) |
-| Add/check/adjust stock, low-stock list | Sales/expense trend charts (months of seed data) | Returns, refunds, discounts per item |
-| Customers, udhar (credit), repayments, ledger | Suppliers and purchases (seed data only, read-only) | Recurring reminders, expiry tracking |
-| Read questions: today's sales, stock, balance, summary | Sarvam TTS (Bulbul) for better Hindi/Gujarati voice | AI recommendations beyond simple low-stock rules |
-| Dashboard reflecting changes immediately | Gujarati language toggle | Product photos, barcode, printing |
-| Persistent database + 3 months of realistic demo data | | |
+| The five core features above | Expenses (voice + list) | Login, users, roles, multi-store |
+| Voice/text assistant with intent → preview → confirm → save | Reminders (create by voice, list) | Real WhatsApp API (a `wa.me` link is fine) |
+| Customers, udhar (credit), repayments, ledger | Udhar collection prediction (who is likely to pay late) | Returns, refunds, discounts per item |
+| Adjust stock (damage, counting corrections) | Sarvam TTS (Bulbul) for better Hindi/Gujarati voice | Recurring reminders, expiry tracking |
+| Pages reflect voice changes immediately | Gujarati language toggle | Machine-learning models; LLM-made forecasts |
+| Persistent database + 3 months of realistic demo data | Edit or undo the last entry by voice | Product photos, barcode, printing |
 
 Kept from the current repo: Sarvam speech-to-text (Saaras v4) → local Whisper → browser
 fallback, the LLM layer (`generateJson` over Sarvam-105B / OpenAI-compatible / Claude),
@@ -115,56 +131,118 @@ The AI is an interface, not the source of truth (PRD §14). Pipeline for one utt
 4. **Validate:** stock available, amounts positive, repayment not more than the balance (unless the user confirms an advance), price looked up from the catalog.
 5. **Preview card + spoken summary** for anything that changes records, with Confirm / Edit / Cancel. Saved as a `pending_actions` row.
 6. **Confirm → service function** in one transaction → success message with the new balance or stock.
-7. **Read questions skip confirmation:** the server runs a fixed query (today's sales, stock of X, balance of Y, summary) and the LLM only phrases the result in the user's language, with the numbers passed in.
+7. **Read questions skip confirmation:** the server runs a fixed query (today's sales, stock of X, balance of Y, summary) and fills a reply template in Hinglish or English, with an answer card and quick-reply buttons. Templates keep every number exact and need only one LLM call per question (~0.5 s with Sarvam-105B).
+8. **No LLM configured, or the call fails:** a keyword parser fills the same intent object and finds product/customer names in the sentence, so the app still answers common questions without any key (`npm run assistant:check`).
 
-**Intents (P0):** `record_sale` (items + payment method, optional customer), `record_credit`
-(lump-sum udhar), `record_payment`, `add_customer`, `add_product`, `add_stock`, `adjust_stock`,
-`check_stock`, `low_stock`, `check_balance`, `pending_udhar`, `sales_summary` (today, week, month),
-`business_summary`, plus `clarify` and `unsupported`.
-**P1, if time:** `record_expense`, `create_reminder`, `compare_periods`, `top_products`.
+**Intents (P0):**
+
+- Writes (preview → confirm): `record_sale` (items + payment method, optional customer), `record_credit`
+  (lump-sum udhar), `record_payment`, `add_stock` (purchase: items, quantities, optional supplier,
+  amount paid and new buying price), `adjust_stock`, `add_customer`, `add_product`.
+- Reads: `check_stock`, `low_stock`, `check_balance`, `pending_udhar`, `sales_summary`
+  (period: today, yesterday, this/last week, this/last month or a date), `compare_periods`,
+  `business_summary`.
+- Predictions: `forecast_revenue` (rest of week or month, next N days), `stock_runout`
+  (when will X run out), `restock_suggestions` (what to order, optionally for one supplier).
+- Plus `clarify` and `unsupported`.
+
+**P1, if time:** `record_expense`, `create_reminder`, `top_products`, `undo_last`.
 
 ---
 
-## 5. Pages
+## 5. Predictions (statistical, explainable)
 
-Mobile-first, a bottom nav on phones and a sidebar on desktop, with a **mic button on every page**
+Forecasts are computed in code from the shop's own records. They are simple, deterministic and
+explainable to a shop owner; the LLM only puts the computed numbers into words. Every forecast is
+labelled as an estimate, shows a likely range, and says "not enough history yet" when there are
+fewer than 14 days of sales (or fewer than 5 sales of that product).
+
+### Revenue forecast
+
+- **Baseline by weekday:** the average sales for each weekday (Mon…Sun) over the last 8 weeks, so
+  busy Sundays and quiet Tuesdays are both captured. Festive outlier days (more than 2× the weekday
+  median, such as the Diwali week) are down-weighted so they don't inflate normal weeks.
+- **Recent trend:** the ratio of the last 14 days to the 14 days before, clamped to ±20 %, applied to the baseline.
+- **Outputs:** expected sales for each of the next 7 days, **projected month total** = month-to-date
+  actual + forecast for the remaining days, and the same for the week. Shown with a range taken from
+  how far actual days differed from the baseline over the last 8 weeks (10th–90th percentile).
+- **Where it shows:** a "This month so far / expected by month end" card on Home, forecast bars
+  (lighter, dashed outline) after today on the Report chart, and assistant answers like
+  "Is mahine lagbhag ₹3.3–3.5 lakh ki sale hogi."
+
+### Restocking forecast
+
+- **Daily usage per product:** quantity sold per day over the last 28 days, with the last 7 days
+  weighted more (so a recent change in demand shows quickly). Days with zero stock are excluded so
+  a stock-out doesn't look like zero demand.
+- **Days of stock left** = current quantity ÷ daily usage → "Cheeni about 3 days mein khatam hogi (Tuesday)".
+- **Reorder point** = usage until the supplier's next visit (lead time, from supplier visit days)
+  plus safety stock (3 days of usage, never below `min_stock`).
+- **Suggested order quantity** = enough to cover until the visit after next plus safety stock, minus
+  what is in stock, rounded up to a sensible pack size (whole packets, 5 kg steps for loose staples).
+- **Where it shows:** a "What to order" page grouped by supplier, with the next visit day, each item's
+  days left, suggested quantity and estimated cost; a "days left" column on the Stock page;
+  low-stock alerts that also warn about items that will run out before the next delivery.
+
+### Checking the forecasts
+
+A backtest script (`npm run forecast:check`) hides the last 14 days of seed data, forecasts them, and
+reports the error (MAPE for weekly revenue, and how many stock-outs the restock list would have
+prevented). Target: weekly revenue within ±10 %, and no stock-out among items the list flagged.
+The seed already has weekday, festive and price-change patterns, so the forecasts have something real to find.
+
+---
+
+## 6. Pages
+
+Built in Stage 1: bright daylight theme, hub-and-spoke navigation (no sidebar or hamburger menu),
+a big "Back to Home" button on every sub-page, Help in the top bar, and a **floating mic on every page**
 that opens the assistant.
 
-| Page | P0 content |
-|---|---|
-| **Assistant** (home on mobile) | Conversation, big mic, editable transcript, preview cards, example commands |
-| **Dashboard** | Today's sales (cash / UPI / credit split), transactions, estimated gross profit, outstanding udhar, low-stock count, recent sales, a 30-day sales chart from the seed data |
-| **Inventory** | Search, category filter, stock and value, low-stock badge, adjust stock |
-| **Customers** | List with balances, pending-first sort, customer ledger (date, description, debit, credit, running balance), record payment |
-| **Sales** | History with filters, bill detail |
-| Expenses, Reminders, Reports, Suppliers | P1: simple lists/charts from the same data |
-| **Settings** | Store info, language, Sarvam key, Reset demo data |
+| Page | Content | Status |
+|---|---|---|
+| **Home** | Mic hero with "Try saying" examples, KPI cards (today's sales vs yesterday, udhar to collect, low stock), action cards, low-stock alerts, recent activity. **Add:** month so far + expected month total | Built; forecast card to add |
+| **Assistant** | Conversation, big mic, editable transcript, typed input. **Add:** preview cards with Confirm / Edit / Cancel | Built; previews in Stage 3 |
+| **Stock** | Search, category filter, low-stock toggle, stock value. **Add:** days left, "What to order" link | Built; days left to add |
+| **What to order** (new) | Restock suggestions grouped by supplier, with next visit day, quantities and estimated cost | Stage 4 |
+| **Customer Udhar** | Balances, overdue badges, khata with running balance, links to bills | Built |
+| **Report** | Day view with 30-day chart, money split, best sellers, bill list. **Add:** Week and Month views with comparison to the previous period, forecast bars | Day view built; week/month in Stage 4 |
+| **Bill detail**, **Help** | Items, payment and udhar; how to speak and data-safety notes | Built |
+| Expenses, Reminders, Suppliers, Settings | P1: simple lists from the same data; Settings for store info, language, Sarvam key, Reset demo data | P1 |
 
 Every page reads from the same service/query layer the assistant uses, so a voice action
-shows up on the dashboard on the next render.
+shows up on every page on the next render.
 
 ---
 
-## 6. Build order
+## 7. Build order
 
-Each stage ends in something that works and can be committed.
+Each stage ends in something that works and can be committed. Stages 2–4 map to the core features
+in §1: Stage 2 covers features 3–4 by voice, Stage 3 covers features 1–2, Stage 4 adds feature 5
+and the week/month reports.
 
-| Stage | When | Work | Done when |
-|---|---|---|---|
-| **0. Data foundation** | Sat | Drizzle + PGlite/Neon switch, schema, migrations, services with transactions, seed (3 months), `db:reset`, `db:check` | `db:reset && db:check` pass; stock and balances reconcile |
-| **1. App shell + read views** | Sat–Sun | Layout + nav + floating mic, Dashboard, Inventory, Customers + ledger, Sales history | Pages show seed data; mobile layout works |
-| **2. Assistant: reads** | Sun | Intent schema, entity resolver, read intents answered from queries, spoken replies | "Aaj kitni sale hui?", "Kitna doodh bacha hai?", "Sunita ka kitna udhaar hai?" answer correctly |
-| **3. Assistant: writes** | Sun | Preview cards, pending actions, confirm/edit/cancel, sale/credit/payment/stock/customer writes, conversation context | The 7-step PRD demo script passes and the dashboard updates |
-| **4. Quality pass** | Sun night–Mon | An eval set of ~40 utterances (Hindi, Hinglish, English, a few Gujarati) with expected intents/entities; fix misses; latency check; error states (unclear speech, ambiguous name, low stock) | ≥90 % of the eval set right; every failure gives a helpful message |
-| **5. Deploy + submit** | Mon | Neon database + Vercel env vars, seed production, public repo with README (runs with no keys), record ≤3 min demo, pitch deck PDF | Live link works on a phone; video and deck uploaded |
-| **P1 extras** | Only if ahead | Expenses, reminders, trend charts, Sarvam TTS, Gujarati toggle, `wa.me` share of a bill | — |
+| Stage | When | Work | Done when | Status |
+|---|---|---|---|---|
+| **0. Data foundation** | Sat | Drizzle + PGlite/Neon switch, schema, migrations, services with transactions, seed (3 months), `db:reset`, `db:check` | `db:reset && db:check` pass; stock and balances reconcile | ✅ Done |
+| **1. App shell + read views** | Sat | Daylight theme, top bar + floating mic, Home, Stock, Customer Udhar + khata, Daily Report + chart, bill detail, Help, restyled assistant | Pages show seed data; mobile layout works | ✅ Done |
+| **2. Assistant: reads** | Sun | Intent schema, entity resolver (aliases, fuzzy match, "which one?"), read intents answered from queries (stock, low stock, udhar, sales for any period, compare periods), spoken replies | "Aaj kitni sale hui?", "Is hafte ki kamai?", "Kitna doodh bacha hai?", "Sunita ka kitna udhaar hai?" answer correctly | ✅ Done |
+| **3. Assistant: writes** | Sun | Preview cards, pending actions, confirm/edit/cancel; voice sale (stock down, revenue up), voice stock-in (purchase, stock up), credit, repayment, adjust stock, new customer/product; conversation context | The PRD demo script passes; a voice sale and a voice stock-in show up on Home, Stock and Report immediately | |
+| **4. Reports + predictions** | Sun night | Week and Month report views with previous-period comparison; revenue forecast and restock forecast (§5) with the "What to order" page, Home forecast card, days-left column; forecast intents in the assistant; `forecast:check` backtest | Backtest within target; "Is mahine kitni sale hogi?" and "Kya mangwana hai?" answer with numbers that match the pages | |
+| **5. Quality pass** | Mon morning | An eval set of ~50 utterances (Hindi, Hinglish, English, a few Gujarati) covering all five core features, with expected intents/entities; fix misses; latency check; error states (unclear speech, ambiguous name, not enough stock, not enough history) | ≥90 % of the eval set right; every failure gives a helpful message | |
+| **6. Deploy + submit** | Mon | Neon database + Vercel env vars, seed production, public repo with README (runs with no keys), record ≤3 min demo, pitch deck PDF | Live link works on a phone; video and deck uploaded | |
+| **P1 extras** | Only if ahead | Expenses, reminders, udhar collection prediction, undo by voice, Sarvam TTS, Gujarati toggle, `wa.me` share of a bill | — | |
+
+**If time runs short, cut in this order:** week/month comparison detail → per-supplier grouping on
+"What to order" (keep a flat list) → forecast ranges (keep the single estimate) → `adjust_stock`
+and `add_product` by voice. The voice sale, voice stock-in, low-stock alerts, revenue views and
+one revenue + one restock prediction stay in.
 
 ---
 
-## 7. Decisions needed from you
+## 8. Decisions needed from you
 
 1. **Neon account:** create a free Neon database from the Vercel project's Storage tab (it sets `DATABASE_URL` automatically). Without it the live link uses demo data that resets.
 2. **Store persona:** "Gupta Kirana Store, Lucknow" is a placeholder. Change the name, city or language mix if you want.
 3. **Gujarati:** P1 by default. Move it to P0 if the demo should show it.
 4. **Voice output:** browser TTS for now; Sarvam's Bulbul voice sounds better but uses credits.
-5. **Final PRD:** when it arrives, re-check §1 (scope) and §4 (intents) against it before Stage 3.
+5. **Final PRD:** when it arrives, re-check §1 (core features and scope), §4 (intents) and §5 (predictions) against it before Stage 3.

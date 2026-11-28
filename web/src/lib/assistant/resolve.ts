@@ -1,0 +1,68 @@
+import "server-only";
+import { eq } from "drizzle-orm";
+import { getDb, schema } from "@/lib/db";
+import { hasPhrase, matchScore, normalize } from "./text";
+
+// Matches names as spoken ("cheeni", "चीनी", "Mohan") to products and customers in the database.
+
+export type CatalogEntry = { id: string; name: string; keys: string[] };
+export type Catalog = { products: CatalogEntry[]; customers: CatalogEntry[] };
+
+/** Names and aliases of active products and all customers, normalized for matching. */
+export async function loadCatalog(): Promise<Catalog> {
+  const db = await getDb();
+  const [products, customers] = await Promise.all([
+    db.select({ id: schema.products.id, name: schema.products.name, aliases: schema.products.aliases }).from(schema.products).where(eq(schema.products.isActive, true)),
+    db.select({ id: schema.customers.id, name: schema.customers.name, aliases: schema.customers.aliases }).from(schema.customers),
+  ]);
+  return { products: products.map(productEntry), customers: customers.map(customerEntry) };
+}
+
+type Row = { id: string; name: string; aliases: string[] | null };
+const entry = (r: Row, extra: string[] = []): CatalogEntry => ({
+  id: r.id,
+  name: r.name,
+  // The full name, the name without brackets/sizes ("Cheeni (loose)" → "cheeni"), and every alias.
+  keys: Array.from(new Set([r.name, r.name.replace(/\(.*?\)|\d+\s*(g|kg|ml|l)\b/gi, ""), ...(r.aliases ?? []), ...extra].map(normalize).filter(Boolean))),
+});
+export const productEntry = (r: Row) => entry(r);
+/** A customer's first name alone is a key too ("Sunita" → Sunita Verma). */
+export const customerEntry = (r: Row) => entry(r, [r.name.split(" ")[0]]);
+
+export type Match =
+  | { status: "found"; entry: CatalogEntry }
+  | { status: "ambiguous"; options: CatalogEntry[] }
+  | { status: "none"; suggestions: CatalogEntry[] };
+
+const ACCEPT = 0.78;
+
+/** Find one entry for a spoken name. Several equally good matches → ambiguous ("which Mohan?"). */
+export function resolve(spoken: string, entries: CatalogEntry[]): Match {
+  const q = normalize(spoken);
+  if (!q) return { status: "none", suggestions: [] };
+  const scored = entries
+    .map((entry) => ({ entry, score: Math.max(...entry.keys.map((k) => matchScore(q, k))) }))
+    .sort((a, b) => b.score - a.score);
+  const best = scored[0];
+  if (!best || best.score < ACCEPT) return { status: "none", suggestions: scored.filter((s) => s.score >= 0.55).slice(0, 2).map((s) => s.entry) };
+  const close = scored.filter((s) => s.score >= ACCEPT && best.score - s.score < 0.03);
+  if (close.length > 1) return { status: "ambiguous", options: close.slice(0, 4).map((s) => s.entry) };
+  return { status: "found", entry: best.entry };
+}
+
+/**
+ * Names that appear word-for-word in a sentence (used by the keyword fallback, which has no LLM to
+ * pull names out). Longer matches win, so "sarson ka tel" doesn't also count as plain "tel".
+ */
+export function findMentions(text: string, entries: CatalogEntry[]): CatalogEntry[] {
+  const t = normalize(text);
+  const hits: { entry: CatalogEntry; key: string }[] = [];
+  for (const entry of entries) {
+    const key = entry.keys.filter((k) => k.length >= 3 && hasPhrase(t, k)).sort((a, b) => b.length - a.length)[0];
+    if (key) hits.push({ entry, key });
+  }
+  hits.sort((a, b) => b.key.length - a.key.length);
+  const kept: typeof hits = [];
+  for (const h of hits) if (!kept.some((k) => hasPhrase(k.key, h.key))) kept.push(h);
+  return kept.map((h) => h.entry);
+}

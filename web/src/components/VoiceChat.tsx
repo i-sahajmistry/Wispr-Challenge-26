@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import SarvamKeyPanel from "@/components/SarvamKeyPanel";
 import { canSpeak, speak, stopSpeaking, warmUpVoices } from "@/components/speak";
@@ -9,7 +10,32 @@ import { useVoiceInput, type SpeechProvider } from "@/components/useVoiceInput";
 import { MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS } from "@/lib/limits";
 
 type Health = { speechInput: SpeechProvider; speechToText: string; llm: string; sarvamModel?: string };
-type Message = { role: "user" | "assistant"; content: string };
+type Card = { title: string; rows: { label: string; value: string; tone?: "green" | "amber" | "red" }[]; link?: { label: string; href: string } };
+type Option = { label: string; say: string };
+type Message = { role: "user" | "assistant"; content: string; card?: Card; options?: Option[] };
+
+const TONE_TEXT = { green: "text-brand-dark", amber: "text-warn", red: "text-danger" } as const;
+
+function AnswerCard({ card }: { card: Card }) {
+  return (
+    <div className="w-full max-w-md self-start rounded-2xl border border-line bg-card p-4 shadow-sm">
+      <p className="mb-2 text-base font-bold">{card.title}</p>
+      <dl className="flex flex-col divide-y divide-line">
+        {card.rows.map((r) => (
+          <div key={r.label} className="flex items-center justify-between gap-3 py-2">
+            <dt className="min-w-0 text-base text-muted">{r.label}</dt>
+            <dd className={`num shrink-0 text-lg font-bold ${r.tone ? TONE_TEXT[r.tone] : ""}`}>{r.value}</dd>
+          </div>
+        ))}
+      </dl>
+      {card.link && (
+        <Link href={card.link.href} className="mt-2 flex min-h-12 items-center text-base font-semibold text-brand-dark hover:underline">
+          {card.link.label} →
+        </Link>
+      )}
+    </div>
+  );
+}
 
 const STT_LABELS: Record<string, string> = { sarvam: "Sarvam AI", whisper: "local Whisper", browser: "browser" };
 const LANGS = [
@@ -57,18 +83,19 @@ export default function VoiceChat({ initialQuery, autoListen, task }: { initialQ
       if (!said) return;
       setError("");
       setDraft("");
-      const history = [...messages, { role: "user" as const, content: said }].slice(-MAX_HISTORY_MESSAGES);
+      const history: Message[] = [...messages, { role: "user" as const, content: said }].slice(-MAX_HISTORY_MESSAGES);
       setMessages(history);
       setBusy(true);
       try {
-        const res = await fetch("/api/chat", {
+        const res = await fetch("/api/assistant", {
           method: "POST",
           headers: { "Content-Type": "application/json", ...sarvam.headers },
-          body: JSON.stringify({ messages: history }),
+          // Only the words go back as context; cards and buttons stay in the browser.
+          body: JSON.stringify({ messages: history.map(({ role, content }) => ({ role, content })) }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Could not get a reply.");
-        setMessages((m) => [...m, { role: "assistant", content: data.reply }]);
+        setMessages((m) => [...m, { role: "assistant", content: data.reply, card: data.card, options: data.options }]);
         if (readAloud && canSpeak()) {
           setSpeaking(true);
           speak(data.reply, lang, () => setSpeaking(false));
@@ -202,14 +229,31 @@ export default function VoiceChat({ initialQuery, autoListen, task }: { initialQ
       ) : (
         <section className="flex flex-col gap-3" aria-label="Conversation">
           {messages.map((m, i) => (
-            <p
-              key={i}
-              className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-5 py-3 text-lg ${
-                m.role === "user" ? "self-end rounded-br-md bg-brand text-white" : "self-start rounded-bl-md border border-line bg-card text-ink shadow-sm"
-              }`}
-            >
-              {m.content}
-            </p>
+            <div key={i} className="flex flex-col gap-2">
+              <p
+                className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-5 py-3 text-lg ${
+                  m.role === "user" ? "self-end rounded-br-md bg-brand text-white" : "self-start rounded-bl-md border border-line bg-card text-ink shadow-sm"
+                }`}
+              >
+                {m.content}
+              </p>
+              {m.card && <AnswerCard card={m.card} />}
+              {m.options && i === messages.length - 1 && (
+                <div className="flex flex-wrap gap-2">
+                  {m.options.map((o) => (
+                    <button
+                      key={o.label}
+                      type="button"
+                      disabled={processing}
+                      onClick={() => void send(o.say)}
+                      className="min-h-12 rounded-full border border-brand bg-card px-4 text-base font-semibold text-brand-dark hover:bg-brand-soft disabled:opacity-60"
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           ))}
           {busy && (
             <p className="self-start rounded-2xl rounded-bl-md border border-line bg-card px-5 py-3 text-lg text-muted" aria-hidden="true">
