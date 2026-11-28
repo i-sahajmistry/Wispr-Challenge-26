@@ -62,11 +62,21 @@ export function resolve(spoken: string, entries: CatalogEntry[]): Match {
 // tell them apart, so it never takes them as names; the LLM, which reads the whole sentence, can.
 const EVERYDAY_WORDS = new Set(["diya", "diye", "di", "liya", "liye", "lena", "dena", "kal", "aaj", "sab", "ek", "do"]);
 
+/** Long vowels folded, so a name typed or heard in Devanagari ("राहुल" → "raahul") meets "rahul". */
+const fold = (s: string) => s.replace(/aa/g, "a").replace(/ee/g, "i").replace(/oo/g, "u");
+
 export function findMentions(text: string, entries: CatalogEntry[]): { entry: CatalogEntry; key: string }[] {
   const t = normalize(text);
+  const folded = /[ऀ-ॿ]/.test(text) ? fold(t) : null;
   const hits: { entry: CatalogEntry; key: string }[] = [];
   for (const entry of entries) {
-    const key = entry.keys.filter((k) => k.length >= 3 && !EVERYDAY_WORDS.has(k) && hasPhrase(t, k)).sort((a, b) => b.length - a.length)[0];
+    const usable = entry.keys.filter((k) => k.length >= 3 && !EVERYDAY_WORDS.has(k));
+    let key: string | undefined = usable.filter((k) => hasPhrase(t, k)).sort((a, b) => b.length - a.length)[0];
+    if (!key && folded) {
+      // The words as they appear in the sentence, so later lookups by key still find them.
+      const k = usable.filter((k) => fold(k).length >= 4 && hasPhrase(folded, fold(k))).sort((a, b) => b.length - a.length)[0];
+      if (k) key = spanOf(t, fold(k)) ?? undefined;
+    }
     if (key) hits.push({ entry, key });
   }
   hits.sort((a, b) => b.key.length - a.key.length);
@@ -74,4 +84,15 @@ export function findMentions(text: string, entries: CatalogEntry[]): { entry: Ca
   for (const h of hits) if (!kept.some((k) => hasPhrase(k.key, h.key))) kept.push(h);
   // Back in the order they were said.
   return kept.sort((a, b) => ` ${t} `.indexOf(` ${a.key} `) - ` ${t} `.indexOf(` ${b.key} `));
+}
+
+/** The run of words in `t` that folds to `target` ("raahul" for "rahul"). */
+function spanOf(t: string, target: string): string | null {
+  const words = t.split(" ");
+  const n = target.split(" ").length;
+  for (let i = 0; i + n <= words.length; i++) {
+    const span = words.slice(i, i + n).join(" ");
+    if (fold(span) === target) return span;
+  }
+  return null;
 }

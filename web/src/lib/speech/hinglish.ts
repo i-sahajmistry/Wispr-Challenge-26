@@ -73,13 +73,26 @@ function sayRupees(text: string): string {
   return text.replace(/(−|-)?₹\s?([\d,]+(?:\.\d+)?)/g, (_, minus: string | undefined, amount: string) => `${minus ? "minus " : ""}${amount} रुपये`);
 }
 
+/** Pack sizes in product names ("Maggi 70g", "Amul Taaza 500ml", "Fortune 1L") said as words, not letters. */
+const SIZE_UNITS: Record<string, [string, string]> = {
+  g: ["ग्राम", "grams"], gm: ["ग्राम", "grams"], gms: ["ग्राम", "grams"], gram: ["ग्राम", "grams"], grams: ["ग्राम", "grams"],
+  kg: ["किलो", "kilo"], kgs: ["किलो", "kilo"],
+  ml: ["मिलीलीटर", "millilitres"], l: ["लीटर", "litre"], ltr: ["लीटर", "litre"], litre: ["लीटर", "litre"],
+};
+export function saySizes(text: string, hindi: boolean): string {
+  return text.replace(/(\d+(?:\.\d+)?)\s?(kgs?|gms?|grams?|g|ml|ltr|litre|l)\b/gi, (whole, n: string, unit: string) => {
+    const words = SIZE_UNITS[unit.toLowerCase()];
+    return words ? `${n} ${words[hindi ? 0 : 1]}` : whole;
+  });
+}
+
 /**
  * Devanagari for the Hindi words, everything else as it was. In a Hinglish sentence the
  * short words that are also English (is, to, do, main, me) are Hindi, since an English
  * sentence never gets here. Abbreviations in capitals (UPI, OK) stay as they are.
  */
 export function hinglishForSpeech(text: string): string {
-  return sayRupees(text).replace(/[A-Za-z]+/g, (word) => {
+  return saySizes(sayRupees(text), true).replace(/[A-Za-z]+/g, (word) => {
     if (word.length > 1 && word === word.toUpperCase()) return word;
     return WORDS[word.toLowerCase()] ?? word;
   });
@@ -89,5 +102,5 @@ export function hinglishForSpeech(text: string): string {
 export function speechText(text: string, lang: "hi-IN" | "en-IN"): { text: string; languageCode: "hi-IN" | "en-IN" } {
   const clean = text.replace(/[*_`#]/g, "").replace(/\s+/g, " ").trim();
   if (lang === "hi-IN" && looksHinglish(clean)) return { text: hinglishForSpeech(clean), languageCode: "hi-IN" };
-  return { text: clean.replace(/(−|-)?₹\s?([\d,]+(?:\.\d+)?)/g, (_, m, a) => `${m ? "minus " : ""}${a} rupees`), languageCode: lang === "hi-IN" ? "hi-IN" : "en-IN" };
+  return { text: saySizes(clean, false).replace(/(−|-)?₹\s?([\d,]+(?:\.\d+)?)/g, (_, m, a) => `${m ? "minus " : ""}${a} rupees`), languageCode: lang === "hi-IN" ? "hi-IN" : "en-IN" };
 }
