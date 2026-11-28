@@ -1,40 +1,44 @@
 import "server-only";
-import { claudeExtract, claudeLetter, isRateLimitError } from "@/lib/claude";
-import type { FieldKey, GrievanceFields } from "@/lib/grievance";
+import type { z } from "zod";
+import { claudeJson, claudeText, isRateLimitError } from "@/lib/claude";
 import {
   LlmHttpError,
   configuredTarget,
-  openaiCompatExtract,
-  openaiCompatLetter,
+  openaiCompatJson,
+  openaiCompatText,
   sarvamTarget,
   type LlmTarget,
 } from "@/lib/openaiCompat";
-import type { Extraction } from "@/lib/prompts";
 import type { Providers } from "@/lib/providers";
 
-/** Callers handle demo mode (providers.llm === "demo") themselves. */
+export type ChatMessage = { role: "user" | "assistant"; content: string };
+
+/**
+ * One entry point for every LLM: Sarvam, an OpenAI-compatible server (Ollama, vLLM) or Claude.
+ * Callers handle demo mode (providers.llm === "demo") themselves.
+ */
 function targetFor(p: Providers): LlmTarget | null {
   if (p.llm === "sarvam") return sarvamTarget(p.sarvamKey);
   if (p.llm === "openai-compatible") return configuredTarget();
   return null; // Claude
 }
 
-export function extractFields(
-  p: Providers,
-  transcript: string,
-  current: GrievanceFields,
-  today: string,
-  askedField: FieldKey | null,
-): Promise<Extraction> {
+/** A plain text reply. */
+export function generateText(p: Providers, system: string, messages: ChatMessage[]): Promise<string> {
   const target = targetFor(p);
-  return target
-    ? openaiCompatExtract(target, transcript, current, today, askedField)
-    : claudeExtract(transcript, current, today, askedField);
+  return target ? openaiCompatText(target, system, messages) : claudeText(system, messages);
 }
 
-export function writeLetter(p: Providers, fields: GrievanceFields, today: string): Promise<string> {
+/** A reply that matches a zod schema (structured output where the provider supports it). */
+export function generateJson<T extends z.ZodType>(
+  p: Providers,
+  system: string,
+  messages: ChatMessage[],
+  schema: T,
+  name = "output",
+): Promise<z.infer<T>> {
   const target = targetFor(p);
-  return target ? openaiCompatLetter(target, fields, today) : claudeLetter(fields, today);
+  return target ? openaiCompatJson(target, system, messages, schema, name) : claudeJson(system, messages, schema);
 }
 
 export function isLlmRateLimited(error: unknown): boolean {

@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Sarkar Saathi",
-  description: "Speak your government grievance; we fill the form and write the complaint.",
+  title: "Voice assistant",
+  description: "Voice-first assistant: speech-to-text and an LLM, in Hindi, Hinglish or English.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

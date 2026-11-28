@@ -1,16 +1,9 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import type { z } from "zod";
 import { config } from "@/lib/config";
-import type { FieldKey, GrievanceFields } from "@/lib/grievance";
-import {
-  EXTRACT_SYSTEM,
-  ExtractionSchema,
-  LETTER_SYSTEM,
-  extractUserMessage,
-  letterUserMessage,
-  type Extraction,
-} from "@/lib/prompts";
+import type { ChatMessage } from "@/lib/llm";
 
 let client: Anthropic | null = null;
 function getClient(): Anthropic {
@@ -18,45 +11,40 @@ function getClient(): Anthropic {
   return client;
 }
 
-export async function claudeExtract(
-  transcript: string,
-  current: GrievanceFields,
-  today: string,
-  askedField: FieldKey | null,
-): Promise<Extraction> {
-  const response = await getClient().beta.messages.parse({
-    model: config.anthropicModel,
-    max_tokens: 8000,
-    output_config: { effort: "low", format: betaZodOutputFormat(ExtractionSchema) },
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    system: EXTRACT_SYSTEM,
-    messages: [{ role: "user", content: extractUserMessage(transcript, current, today, askedField) }],
-  });
-  if (response.stop_reason === "refusal" || !response.parsed_output) {
-    throw new Error("The form could not be filled from this message.");
-  }
-  return response.parsed_output;
-}
+const common = {
+  max_tokens: 8000,
+  betas: ["server-side-fallback-2026-07-01"],
+  fallbacks: "default" as const,
+};
 
-export async function claudeLetter(fields: GrievanceFields, today: string): Promise<string> {
+export async function claudeText(system: string, messages: ChatMessage[]): Promise<string> {
   const response = await getClient().beta.messages.create({
+    ...common,
     model: config.anthropicModel,
-    max_tokens: 8000,
     output_config: { effort: "low" },
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    system: LETTER_SYSTEM,
-    messages: [{ role: "user", content: letterUserMessage(fields, today) }],
+    system,
+    messages,
   });
-  if (response.stop_reason === "refusal") throw new Error("The letter could not be written.");
+  if (response.stop_reason === "refusal") throw new Error("The model declined to answer.");
   const text = response.content
     .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === "text")
     .map((b) => b.text)
     .join("")
     .trim();
-  if (!text) throw new Error("The letter came back empty.");
+  if (!text) throw new Error("The reply came back empty.");
   return text;
+}
+
+export async function claudeJson<T extends z.ZodType>(system: string, messages: ChatMessage[], schema: T): Promise<z.infer<T>> {
+  const response = await getClient().beta.messages.parse({
+    ...common,
+    model: config.anthropicModel,
+    output_config: { effort: "low", format: betaZodOutputFormat(schema) },
+    system,
+    messages,
+  });
+  if (response.stop_reason === "refusal" || !response.parsed_output) throw new Error("The model returned no structured output.");
+  return response.parsed_output as z.infer<T>;
 }
 
 export function isRateLimitError(error: unknown): boolean {

@@ -1,5 +1,5 @@
-import VoiceAssistant from "@/components/VoiceAssistant";
+import VoiceChat from "@/components/VoiceChat";
 
 export default function Home() {
-  return <VoiceAssistant />;
+  return <VoiceChat />;
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MAX_RECORDING_SECONDS } from "@/lib/grievance";
+import { MAX_RECORDING_SECONDS } from "@/lib/limits";
 
 export type SpeechProvider = "server" | "browser";
 export type VoiceState = "idle" | "recording" | "processing";

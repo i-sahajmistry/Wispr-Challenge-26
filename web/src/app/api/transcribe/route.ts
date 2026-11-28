@@ -1,4 +1,4 @@
-import { MAX_AUDIO_BYTES } from "@/lib/grievance";
+import { MAX_AUDIO_BYTES } from "@/lib/limits";
 import { KEY_REJECTED_MESSAGE } from "@/lib/llm";
 import { providersFor } from "@/lib/providers";
 import { rateLimit, tooManyRequests } from "@/lib/rateLimit";
