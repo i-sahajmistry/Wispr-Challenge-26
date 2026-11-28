@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import VoiceChat from "@/components/VoiceChat";
 
-export const metadata: Metadata = { title: "Bolo · KaamSaathi" };
+export const metadata: Metadata = { title: "Bolo · Dukaan CFO" };
 
 export default function AssistantPage({ searchParams }: PageProps<"/assistant">) {
   return (

@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { FLOWS_SQL } from "../engine/flows";
 import type { Executor } from "./index";
 
 /**
@@ -58,6 +59,21 @@ const CHECKS: { name: string; query: string }[] = [
             group by customer_id having min(running) < 0`,
   },
   { name: "Repayments are negative and credit entries positive", query: `select id from customer_ledger where (type = 'repayment' and amount_paise >= 0) or (type = 'credit_sale' and amount_paise <= 0)` },
+  {
+    name: "Cash drawer and bank never end a day below zero",
+    query: `select day, account, balance from (
+              select day, account, sum(total) over (partition by account order by day) as balance
+              from (select (at at time zone 'Asia/Kolkata')::date as day, account, sum(amount) as total from (${FLOWS_SQL}) f group by 1, 2) d
+            ) b where balance < 0`,
+  },
+  {
+    name: "Supplier payments never exceed what a bill was owed",
+    query: `select p.id, p.total_paise - p.paid_paise as owed, sum(sp.amount_paise) as paid
+            from purchases p join supplier_payments sp on sp.purchase_id = p.id
+            group by p.id having sum(sp.amount_paise) > p.total_paise - p.paid_paise`,
+  },
+  { name: "Every unpaid supplier bill has a due date", query: `select id from purchases where paid_paise < total_paise and due_on is null` },
+  { name: "Drawer/bank transfers balance out", query: `select sum(amount_paise) as net from cash_entries where kind = 'deposit' having sum(amount_paise) <> 0` },
 ];
 
 export async function runChecks(db: Executor) {

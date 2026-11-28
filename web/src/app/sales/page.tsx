@@ -9,7 +9,7 @@ import { dayRange, getBillsForDay, getDailySales, getPeriodSummary, getTopProduc
 import { addDays, istDate } from "@/lib/time";
 import SalesChart from "./SalesChart";
 
-export const metadata: Metadata = { title: "Daily Report · KaamSaathi" };
+export const metadata: Metadata = { title: "Daily Report · Dukaan CFO" };
 
 const at = (day: string) => new Date(`${day}T12:00:00+05:30`);
 

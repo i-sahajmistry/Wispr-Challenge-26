@@ -55,7 +55,7 @@ export function verifyEntry(intent: Intent, text: string, userText: string, cata
   }
 
   // The payment way said in this message wins ("haan, par UPI se tha" while a preview is open).
-  if (name === "record_sale" || name === "record_payment") {
+  if (name === "record_sale" || name === "record_payment" || name === "add_stock") {
     const said = /\b(upi|gpay|phonepe|paytm|online)\b/.test(t) ? "upi" : /\b(udhaa?r|udhar|khaate|khate|credit)\b/.test(t) ? "credit" : /\b(cash|nakad|naqad)\b/.test(t) ? "cash" : null;
     if (said && !(name === "record_payment" && said === "credit")) payment_method = said;
   }

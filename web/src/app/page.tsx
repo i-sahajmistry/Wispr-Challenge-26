@@ -14,8 +14,10 @@ import {
   WalletIcon,
 } from "@/components/ui/icons";
 import { Badge, Card, CardHeader, Skeleton, StatCard } from "@/components/ui/kit";
-import { formatDate, formatINR, formatQty, formatWhen, formatWeekday, PAYMENT_LABEL } from "@/lib/format";
-import { getLowStock, getRecentActivity, getTodayOverview, getUdharSummary, type Activity } from "@/lib/queries";
+import { formatDate, formatINR, formatQty, formatRs, formatWhen, formatWeekday, PAYMENT_LABEL } from "@/lib/format";
+import { getCashPosition, getPeriodBooks } from "@/lib/engine/books";
+import { getLowStock, getRecentActivity, type Activity } from "@/lib/queries";
+import { addDays, istDate } from "@/lib/time";
 
 const EXAMPLES = ["Aaj kitni sale hui?", "Maggi ka stock kitna hai?", "Sunita ka kitna udhaar hai?"];
 
@@ -23,7 +25,7 @@ const ACTIONS = [
   { href: "/assistant?task=sale", title: "Record a Sale", subtitle: "Bolkar bill banaiye", icon: CartIcon, tone: "bg-brand-soft text-brand-dark" },
   { href: "/inventory", title: "Add or Check Stock", subtitle: "Kya bacha hai, kya mangwana hai", icon: BoxIcon, tone: "bg-info-soft text-sky-800" },
   { href: "/customers", title: "Customer Udhar", subtitle: "Kisne kitna dena hai", icon: UsersIcon, tone: "bg-warn-soft text-warn" },
-  { href: "/sales", title: "Daily Report", subtitle: "Aaj ki sale aur kamai", icon: ChartIcon, tone: "bg-violet-100 text-violet-800" },
+  { href: "/profit", title: "Profit & Cash", subtitle: "Asli kamai aur galle ka paisa", icon: ChartIcon, tone: "bg-violet-100 text-violet-800" },
 ];
 
 export default function Home() {
@@ -43,7 +45,8 @@ export default function Home() {
 
       <Suspense
         fallback={
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <Skeleton className="h-32" />
             <Skeleton className="h-32" />
             <Skeleton className="h-32" />
             <Skeleton className="h-32" />
@@ -73,12 +76,15 @@ export default function Home() {
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Suspense fallback={<Skeleton className="h-80" />}>
-          <LowStockCard />
+          <DuesCard />
         </Suspense>
         <Suspense fallback={<Skeleton className="h-80" />}>
-          <ActivityCard />
+          <LowStockCard />
         </Suspense>
       </div>
+      <Suspense fallback={<Skeleton className="h-80" />}>
+        <ActivityCard />
+      </Suspense>
     </main>
   );
 }
@@ -100,7 +106,7 @@ function VoiceHero() {
       <div className="flex flex-col items-center gap-3">
         <Link
           href="/assistant?listen=1"
-          aria-label="Tap and speak to KaamSaathi"
+          aria-label="Tap and speak to Dukaan CFO"
           className="relative flex h-36 w-36 items-center justify-center rounded-full bg-brand text-white shadow-xl shadow-emerald-900/25 transition hover:scale-[1.03] hover:bg-brand-dark"
         >
           <span className="absolute inset-0 -z-0 animate-ping rounded-full bg-brand opacity-15" />
@@ -130,43 +136,82 @@ function VoiceHero() {
 
 async function Kpis() {
   await connection();
-  const [today, udhar, low] = await Promise.all([getTodayOverview(), getUdharSummary(), getLowStock()]);
-  const change = today.yesterdaySoFarPaise > 0 ? Math.round(((today.salesPaise - today.yesterdaySoFarPaise) / today.yesterdaySoFarPaise) * 100) : null;
+  const yesterday = addDays(istDate(), -1);
+  const [books, cash, low] = await Promise.all([getPeriodBooks(yesterday, yesterday), getCashPosition(), getLowStock()]);
+  const net = books.pnl.netProfitPaise;
   return (
-    <section aria-label="Today at a glance" className="grid gap-4 sm:grid-cols-3">
+    <section aria-label="Your shop at a glance" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <StatCard
-        href="/sales"
-        icon={<ReceiptIcon size={30} />}
-        label="Today's Sales"
-        value={formatINR(today.salesPaise)}
-        note={
-          <span className="flex flex-wrap items-center gap-2">
-            {today.bills} bills
-            {change !== null && (
-              <Badge tone={change >= 0 ? "green" : "amber"}>
-                {change >= 0 ? "↑" : "↓"} {Math.abs(change)}% vs yesterday
-              </Badge>
-            )}
-          </span>
-        }
+        href={`/profit?day=${yesterday}`}
+        tone={net < 0 ? "red" : "green"}
+        icon={<ChartIcon size={30} />}
+        label={net < 0 ? "Yesterday's loss" : "Yesterday's profit"}
+        value={formatRs(Math.abs(net))}
+        note={`on sales of ${formatRs(books.pnl.revenuePaise)}`}
+      />
+      <StatCard
+        href="/profit"
+        tone="blue"
+        icon={<WalletIcon size={30} />}
+        label="Cash available"
+        value={formatRs(cash.availablePaise)}
+        note={`Galla ${formatRs(cash.cashPaise)} · Bank ${formatRs(cash.bankPaise)}`}
       />
       <StatCard
         href="/customers"
         tone="amber"
-        icon={<WalletIcon size={30} />}
-        label="Udhar to Collect"
-        value={formatINR(udhar.totalPaise)}
-        note={`from ${udhar.customers} customers`}
+        icon={<UsersIcon size={30} />}
+        label="Udhar to collect"
+        value={formatRs(cash.receivablePaise)}
+        note={`from ${cash.receivableCustomers} customers`}
       />
       <StatCard
         href="/inventory?filter=low"
         tone={low.length > 0 ? "red" : "green"}
         icon={<AlertIcon size={30} />}
-        label="Low Stock Items"
+        label="Low stock items"
         value={String(low.length)}
         note={low.length > 0 ? "Order soon" : "All stocked up"}
       />
     </section>
+  );
+}
+
+const noon = (day: string) => new Date(`${day}T12:00:00+05:30`);
+
+async function DuesCard() {
+  await connection();
+  const cash = await getCashPosition();
+  const today = istDate();
+  const short = cash.duePaise > cash.availablePaise;
+  return (
+    <Card>
+      <CardHeader icon={<ReceiptIcon size={24} className="text-warn-mark" />} title="Due in the next 7 days" href="/profit" linkLabel="Profit & cash" />
+      {cash.dues.length === 0 ? (
+        <p className="py-6 text-center text-muted">Is hafte koi payment nahi. 👍</p>
+      ) : (
+        <>
+          <ul className="divide-y divide-line">
+            {cash.dues.map((d, i) => (
+              <li key={`${d.on}-${d.title}-${i}`} className="flex items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold">{d.title}</p>
+                  <p className={`text-base ${d.on <= addDays(today, 1) ? "font-semibold text-danger" : "text-muted"}`}>
+                    {d.on < today ? "Overdue since " : d.on === today ? "Today · " : d.on === addDays(today, 1) ? "Tomorrow · " : ""}
+                    {formatDate(noon(d.on))}
+                  </p>
+                </div>
+                <p className="num shrink-0 text-lg font-bold">{formatRs(d.amountPaise)}</p>
+              </li>
+            ))}
+          </ul>
+          <p className={`mt-3 rounded-xl p-3 text-base ${short ? "bg-warn-soft text-warn" : "bg-brand-soft text-brand-dark"}`}>
+            Total <b className="num">{formatRs(cash.duePaise)}</b> · you have <b className="num">{formatRs(cash.availablePaise)}</b> now
+            {short ? ", so this week's sales must cover the rest." : "."}
+          </p>
+        </>
+      )}
+    </Card>
   );
 }
 

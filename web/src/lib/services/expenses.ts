@@ -5,7 +5,7 @@ type Category = (typeof schema.expenseCategoryEnum.enumValues)[number];
 
 export async function recordExpense(
   ex: Executor,
-  input: { category: Category; amountPaise: number; description?: string; source?: "voice" | "manual"; at?: Date },
+  input: { category: Category; amountPaise: number; description?: string; method?: "cash" | "upi"; source?: "voice" | "manual"; at?: Date },
 ) {
   assertPositivePaise(input.amountPaise);
   const [expense] = await ex
@@ -14,6 +14,7 @@ export async function recordExpense(
       category: input.category,
       amountPaise: input.amountPaise,
       description: input.description ?? null,
+      method: input.method ?? "cash",
       source: input.source ?? "manual",
       ...(input.at ? { createdAt: input.at } : {}),
     })

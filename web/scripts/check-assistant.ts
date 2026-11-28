@@ -116,6 +116,7 @@ const repairs: [string, string, Intent, (i: Intent) => boolean][] = [
   ["drops a price that wasn't said", "nahi, 2 kilo chawal", llm({ items: [item("chawal", 2, { price_rupees: 84, total_rupees: 84 })], paid_rupees: 269 }), (i) => i.items[0].price_rupees === null && i.items[0].total_rupees === null && i.paid_rupees === null],
   ["part-paid udhaar with items is a sale", "2 kilo cheeni 50 rupaye kilo, 100 diye baaki Mohan Singh ke khaate mein", llm({ intent: "record_credit", items: [item("cheeni", 2, { price_rupees: 50 })], customer: "Mohan Singh", amount_rupees: 100 }), (i) => i.intent === "record_sale" && i.payment_method === "credit" && i.paid_rupees === 100],
   ["takes the payment way said now", "haan theek hai par UPI se tha", llm({ items: [item("chawal", 2, { unit: "kilo" })], payment_method: "cash" }), (i) => i.payment_method === "upi"],
+  ["stock paid in cash", "Agarwal se 12 sarson ka tel aaya, cash mein diya", llm({ intent: "add_stock", items: [item("sarson ka tel", 12)], supplier: "Agarwal" }), (i) => i.payment_method === "cash"],
   ["fills a stock count from the sentence", "Maggi asal mein 30 hai", llm({ intent: "adjust_stock", items: [item("Maggi", null)], stock_change: "set" }), (i) => i.items[0].quantity === 30],
   ["fills items the LLM left empty", "2 ande toot gaye", llm({ intent: "adjust_stock", items: [], stock_change: "set" }), (i) => i.items.length === 1 && i.items[0].quantity === 2 && i.stock_change === "reduce"],
 ];

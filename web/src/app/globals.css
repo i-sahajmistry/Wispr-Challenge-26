@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /*
- * KaamSaathi theme: bright daylight mode for harsh shop lighting. Colours are functional:
+ * Dukaan CFO theme: bright daylight mode for harsh shop lighting. Colours are functional:
  * green = main action / success / paid, navy = text, amber = low stock, red = overdue / error.
  */
 @theme {

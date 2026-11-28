@@ -1,5 +1,9 @@
 // Display helpers in Indian formats. Shared by server and client components.
-export { formatINR } from "@/lib/money";
+import { formatINR } from "@/lib/money";
+export { formatINR };
+
+/** Whole rupees for summaries and reports: ₹32,342 (exact paise stay in bills and khata). */
+export const formatRs = (paise: number) => formatINR(Math.round(paise / 100) * 100);
 
 const TZ = "Asia/Kolkata";
 const dateFmt = new Intl.DateTimeFormat("en-IN", { timeZone: TZ, day: "numeric", month: "short", year: "numeric" });

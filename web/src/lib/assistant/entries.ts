@@ -25,7 +25,7 @@ export type Action =
   | { type: "sale"; lang: Lang; customerId: string | null; newCustomer: string | null; customerName: string | null; items: SaleLine[]; method: "cash" | "upi" | "credit" | "mixed"; paidPaise: number | null }
   | { type: "credit"; lang: Lang; customerId: string | null; newCustomer: string | null; customerName: string; amountPaise: number }
   | { type: "payment"; lang: Lang; customerId: string; customerName: string; amountPaise: number; method: "cash" | "upi"; allowAdvance: boolean }
-  | { type: "stock_in"; lang: Lang; supplierName: string | null; items: StockLine[]; paidPaise: number | null; updateCost: boolean }
+  | { type: "stock_in"; lang: Lang; supplierName: string | null; items: StockLine[]; paidPaise: number | null; method?: "cash" | "upi"; updateCost: boolean }
   | { type: "adjust"; lang: Lang; items: AdjustLine[] }
   | { type: "customer"; lang: Lang; name: string; phone: string | null }
   | { type: "product"; lang: Lang; name: string; unit: Unit; sellingPricePaise: number; purchasePricePaise: number; costGuessed: boolean; openingQty: number; minStock: number };
@@ -301,13 +301,28 @@ async function draftStockIn(intent: Intent, catalog: Catalog, text: string): Pro
   });
   if (lines.some((l) => l.quantity <= 0)) return { reply: { reply: pick(lang, "Matra samajh nahi aayi, dobara boliye.", "I didn't catch the quantity; please say it again.") } };
   const totalPaise = lines.reduce((s, l) => s + lineTotalPaise(l.quantity, l.unitCostPaise), 0);
-  const paidPaise = intent.payment_method === "credit" ? 0 : intent.paid_rupees != null ? Math.min(paise(intent.paid_rupees), totalPaise) : null;
+  // Paid now: as said; "cash/UPI mein diya" = all of it; otherwise the supplier's usual terms.
+  const said = intent.payment_method;
+  const paidPaise = said === "credit" ? 0 : intent.paid_rupees != null ? Math.min(paise(intent.paid_rupees), totalPaise) : said === "cash" || said === "upi" ? totalPaise : null;
+  const supplierIds = [...new Set(lines.map((l) => l.supplierId).filter((x): x is string => !!x))];
+  const db = await getDb();
+  const terms = supplierIds.length ? await db.select({ id: schema.suppliers.id, name: schema.suppliers.name, creditDays: schema.suppliers.creditDays }).from(schema.suppliers).where(inArray(schema.suppliers.id, supplierIds)) : [];
+  const main = terms.find((t) => t.id === (supplierId ?? supplierIds[0]));
   const updateCost = lines.some((l) => l.unitCostPaise !== l.oldCostPaise);
-  const action: Action = { type: "stock_in", lang, supplierName, items: lines, paidPaise, updateCost };
+  const action: Action = { type: "stock_in", lang, supplierName: supplierName ?? main?.name ?? null, items: lines, paidPaise, method: said === "upi" ? "upi" : "cash", updateCost };
 
   const list = lines.map((l) => `${qty(lang, l.quantity, l.unit)} ${spoken(l.name)}`).join(", ");
-  const from = supplierName ? pick(lang, `, ${supplierName} se`, ` from ${supplierName}`) : "";
-  const payText = paidPaise == null ? pick(lang, "pura paisa diya", "paid in full") : paidPaise === 0 ? pick(lang, `${rs(totalPaise)} supplier ko dena baaki`, `${rs(totalPaise)} owed to the supplier`) : pick(lang, `${rs(paidPaise)} diye, ${rs(totalPaise - paidPaise)} baaki`, `${rs(paidPaise)} paid, ${rs(totalPaise - paidPaise)} owed`);
+  const from = action.supplierName ? pick(lang, `, ${action.supplierName} se`, ` from ${action.supplierName}`) : "";
+  const credit = main?.creditDays ?? 0;
+  const due = new Date(Date.now() + credit * 86_400_000).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+  const payText =
+    paidPaise == null
+      ? credit > 0
+        ? pick(lang, `${credit} din ka udhaar, ${due} tak dena hai`, `on ${credit} days' credit, due by ${due}`)
+        : pick(lang, "pura paisa diya", "paid in full")
+      : paidPaise >= totalPaise
+        ? pick(lang, `pura paisa ${said === "upi" ? "UPI se" : "cash mein"} diya`, `paid in full by ${said === "upi" ? "UPI" : "cash"}`)
+        : paidPaise === 0 ? pick(lang, `${rs(totalPaise)} supplier ko dena baaki`, `${rs(totalPaise)} owed to the supplier`) : pick(lang, `${rs(paidPaise)} diye, ${rs(totalPaise - paidPaise)} baaki`, `${rs(paidPaise)} paid, ${rs(totalPaise - paidPaise)} owed`);
   const costNote = lines
     .filter((l) => l.unitCostPaise !== l.oldCostPaise)
     .map((l) => pick(lang, ` ${spoken(l.name)} ka khareed daam ${rs(l.oldCostPaise)} se ${rs(l.unitCostPaise)} ho jayega.`, ` ${spoken(l.name)}'s buying price changes from ${rs(l.oldCostPaise)} to ${rs(l.unitCostPaise)}.`))
@@ -321,7 +336,8 @@ async function draftStockIn(intent: Intent, catalog: Catalog, text: string): Pro
         rows: [
           ...lines.map((l) => ({ label: spoken(l.name), value: `+${qty(lang, l.quantity, l.unit)} → ${qty(lang, l.stockAfter, l.unit)}`, tone: "green" as const })),
           { label: pick(lang, "Kul khareed", "Total cost"), value: rs(totalPaise) },
-          ...(supplierName ? [{ label: "Supplier", value: supplierName }] : []),
+          ...(action.supplierName ? [{ label: "Supplier", value: action.supplierName }] : []),
+          ...(paidPaise == null && credit > 0 ? [{ label: pick(lang, "Dena hai", "Due"), value: due, tone: "amber" as const }] : []),
         ],
       },
     },
@@ -496,6 +512,7 @@ async function execute(tx: Executor, a: Action): Promise<{ resultId: string | nu
           supplierId,
           items: lines.map((l) => ({ productId: l.productId, quantity: l.quantity, unitCostPaise: l.unitCostPaise })),
           paidPaise: groups.size === 1 ? (a.paidPaise ?? undefined) : undefined,
+          method: a.method,
           updateCost: a.updateCost,
         });
         firstId ??= result.purchase.id;

@@ -8,6 +8,13 @@
       "when": 1795865625467,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795871429782,
+      "tag": "0001_dukaan_cfo",
+      "breakpoints": true
     }
   ]
 }

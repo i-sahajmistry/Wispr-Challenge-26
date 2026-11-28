@@ -4,10 +4,17 @@ import type { DB } from "./index";
 import * as schema from "./schema";
 import {
   CUSTOMERS,
+  ESSENTIALS,
+  FIXED_COSTS,
   LOW_AT_END,
+  OPENING_CASH,
+  BIG_BUY,
+  OWNER_WEEKLY_WITHDRAWAL,
+  PACK_SIZE,
   PRICE_BEFORE,
   PRICE_CHANGES,
   PRODUCTS,
+  SHELF_LIFE_DAYS,
   STORE,
   SUPPLIERS,
   festiveFactor,
@@ -16,13 +23,13 @@ import {
   type SupplierKey,
 } from "./seed-data";
 import { lineTotalPaise, roundQty } from "../money";
-import { addDays, istAt, istDate } from "../time";
+import { addDays, addMonths, istAt, istDate } from "../time";
 
 /**
  * Three months of believable history for the demo shop, from 1 Sep 2026 up to now.
  * The shop is simulated day by day (opening stock, supplier restocks, bills, udhar,
- * repayments, expenses), so stock and balances reconcile by construction; `db:check`
- * verifies it. A fixed random seed makes the data the same on every reset (for a given day).
+ * repayments, expenses, supplier bills paid when due, the drawer and the bank), so stock,
+ * balances and cash reconcile by construction; `db:check` verifies it. A fixed random seed makes the data the same on every reset (for a given day).
  */
 export const SEED_START = "2026-09-01";
 const RANDOM_SEED = 2026;
@@ -40,6 +47,9 @@ export async function resetDatabase(db: DB, now = new Date()) {
       `TRUNCATE ${[
         "messages",
         "pending_actions",
+        "cash_entries",
+        "obligations",
+        "supplier_payments",
         "reminders",
         "purchase_items",
         "purchases",
@@ -67,12 +77,15 @@ export async function seedDatabase(db: DB, now = new Date()) {
     await insertChunks(tx, schema.customers, data.customers);
     await insertChunks(tx, schema.purchases, data.purchases);
     await insertChunks(tx, schema.purchaseItems, data.purchaseItems);
+    await insertChunks(tx, schema.supplierPayments, data.supplierPayments);
     await insertChunks(tx, schema.sales, data.sales);
     await insertChunks(tx, schema.saleItems, data.saleItems);
     await insertChunks(tx, schema.inventoryMovements, data.movements);
     await insertChunks(tx, schema.customerLedger, data.ledger);
     await insertChunks(tx, schema.expenses, data.expenses);
     await insertChunks(tx, schema.reminders, data.reminders);
+    await insertChunks(tx, schema.obligations, data.obligations);
+    await insertChunks(tx, schema.cashEntries, data.cashEntries);
   });
   return {
     sales: data.sales.length,
@@ -104,7 +117,7 @@ function mulberry32(seed: number) {
 
 type Row<T extends keyof typeof schema> = (typeof schema)[T] extends { $inferInsert: infer I } ? I : never;
 
-function generate(now: Date) {
+export function generate(now: Date) {
   const rng = mulberry32(RANDOM_SEED);
   const between = (lo: number, hi: number) => lo + rng() * (hi - lo);
   const chance = (p: number) => rng() < p;
@@ -127,7 +140,7 @@ function generate(now: Date) {
   const suppliers: Row<"suppliers">[] = (Object.keys(SUPPLIERS) as SupplierKey[]).map((key) => {
     supplierIds[key] = randomUUID();
     const s = SUPPLIERS[key];
-    return { id: supplierIds[key], name: s.name, phone: s.phone, address: s.address, createdAt: istAt(SEED_START, 6) };
+    return { id: supplierIds[key], name: s.name, phone: s.phone, address: s.address, creditDays: s.creditDays, visitDays: s.visitDays, createdAt: istAt(SEED_START, 6) };
   });
 
   type P = SeedProduct & { id: string };
@@ -168,7 +181,34 @@ function generate(now: Date) {
   const purchases: Row<"purchases">[] = [];
   const purchaseItems: Row<"purchaseItems">[] = [];
   const expenses: Row<"expenses">[] = [];
+  const supplierPayments: Row<"supplierPayments">[] = [];
+  const cashEntries: Row<"cashEntries">[] = [];
   const isPast = (at: Date) => at.getTime() <= now.getTime();
+
+  // Money: the cash drawer and the bank (UPI lands there). Every flow below moves one of them.
+  const money = { cash: paise(OPENING_CASH.drawer), bank: paise(OPENING_CASH.bank) };
+  const acct = (method: "cash" | "upi") => (method === "upi" ? "bank" : "cash");
+  cashEntries.push(
+    { account: "cash", kind: "opening", amountPaise: money.cash, note: "Galle mein shuru ka paisa", source: "seed", createdAt: istAt(SEED_START, 6) },
+    { account: "bank", kind: "opening", amountPaise: money.bank, note: "Bank mein shuru ka balance", source: "seed", createdAt: istAt(SEED_START, 6) },
+  );
+  /** Move money between drawer and bank (a deposit, or cash taken out of the bank). */
+  const transfer = (from: "cash" | "bank", amount: number, at: Date, note: string) => {
+    const to = from === "cash" ? "bank" : "cash";
+    money[from] -= amount;
+    money[to] += amount;
+    cashEntries.push({ account: from, kind: "deposit", amountPaise: -amount, note, source: "seed", createdAt: at }, { account: to, kind: "deposit", amountPaise: amount, note, source: "seed", createdAt: at });
+  };
+  /** Pay from the bank if it can, else the drawer, topping one up from the other when short. */
+  const payFrom = (preferred: "cash" | "bank", amount: number, at: Date): "cash" | "upi" => {
+    const other = preferred === "cash" ? "bank" : "cash";
+    if (money[preferred] < amount && money[other] >= amount - money[preferred]) transfer(other, amount - money[preferred], at, other === "cash" ? "Galle se bank mein jama" : "Bank se cash nikala");
+    money[preferred] -= amount;
+    return preferred === "bank" ? "upi" : "cash";
+  };
+  const dailyMoney: { day: string; cash: number; bank: number }[] = [];
+  // Supplier bills waiting to be paid on their due date.
+  const payables: { purchaseId: string; supplierId: string; owed: number; dueOn: string }[] = [];
 
   // Opening stock on day one.
   for (const p of prods) {
@@ -177,7 +217,7 @@ function generate(now: Date) {
     movements.push({ productId: p.id, changeQty: q, reason: "opening", note: "Opening stock", createdAt: istAt(SEED_START, 6) });
   }
 
-  const restock = (day: string, key: SupplierKey, at: Date, paidShare: number) => {
+  const restock = (day: string, key: SupplierKey, at: Date) => {
     const items: { p: P; q: number; cost: number }[] = [];
     for (const p of prods) {
       if (p.supplier !== key) continue;
@@ -193,7 +233,16 @@ function generate(now: Date) {
     if (items.length === 0 || !isPast(at)) return;
     const purchaseId = randomUUID();
     const total = items.reduce((s, i) => s + lineTotalPaise(i.q, i.cost), 0);
-    purchases.push({ id: purchaseId, supplierId: supplierIds[key], totalPaise: total, paidPaise: Math.round(total * paidShare), createdAt: at });
+    const credit = SUPPLIERS[key].creditDays;
+    if (credit === 0) {
+      // Dairy is paid in cash at the door.
+      const method = payFrom("cash", total, at);
+      purchases.push({ id: purchaseId, supplierId: supplierIds[key], totalPaise: total, paidPaise: total, method, createdAt: at });
+    } else {
+      const dueOn = addDays(day, credit);
+      purchases.push({ id: purchaseId, supplierId: supplierIds[key], totalPaise: total, paidPaise: 0, method: "upi", dueOn, createdAt: at });
+      payables.push({ purchaseId, supplierId: supplierIds[key], owed: total, dueOn });
+    }
     for (const i of items) {
       purchaseItems.push({ purchaseId, productId: i.p.id, quantity: i.q, unitCostPaise: i.cost, totalPaise: lineTotalPaise(i.q, i.cost) });
       movements.push({ productId: i.p.id, changeQty: i.q, reason: "purchase", referenceId: purchaseId, createdAt: at });
@@ -212,16 +261,27 @@ function generate(now: Date) {
     const dayOfMonth = Number(day.slice(8));
     const fest = festiveFactor(day);
 
-    // Supplier visits: dairy every morning, others on their days. The latest Sharma and
-    // Agarwal deliveries are part-paid, so the shop owes them something now.
+    // Supplier bills due today are paid from the bank in the morning.
+    const payAt = istAt(day, 10, 30);
+    if (isPast(payAt)) {
+      for (const bill of payables) {
+        if (bill.owed <= 0 || bill.dueOn > day) continue;
+        const method = payFrom("bank", bill.owed, payAt);
+        supplierPayments.push({ supplierId: bill.supplierId, purchaseId: bill.purchaseId, amountPaise: bill.owed, method, note: "Bill payment", source: "seed", createdAt: payAt });
+        bill.owed = 0;
+      }
+    }
+
+    // Supplier visits: dairy every morning, others on their days, on their credit terms.
     for (const key of Object.keys(SUPPLIERS) as SupplierKey[]) {
       if (!SUPPLIERS[key].visitDays.includes(weekday)) continue;
-      const recent = day >= addDays(today, -6);
-      const paidShare = recent && key === "agarwal" ? 0.6 : recent && key === "sharma" ? 0.5 : 1;
-      restock(day, key, istAt(day, key === "amul" ? 6 : 9, key === "amul" ? 30 : Math.floor(between(0, 50))), paidShare);
+      restock(day, key, istAt(day, key === "amul" ? 6 : 9, key === "amul" ? 30 : Math.floor(between(0, 50))));
       if (key === "sharma" && chance(0.5)) {
         const at = istAt(day, 9, 55);
-        if (isPast(at)) expenses.push({ category: "transport", amountPaise: paise(round10(between(150, 350))), description: "Tempo bhada (mandi se maal)", source: "seed", createdAt: at });
+        if (isPast(at)) {
+          const amount = paise(round10(between(150, 350)));
+          expenses.push({ category: "transport", amountPaise: amount, description: "Tempo bhada (mandi se maal)", method: payFrom("cash", amount, at), source: "seed", createdAt: at });
+        }
       }
     }
 
@@ -239,6 +299,7 @@ function generate(now: Date) {
       if (!isPast(at)) continue;
       const method = chance(0.6) ? "cash" : "upi";
       ledger.push({ customerId: c.id, type: "repayment", amountPaise: -amount, method, description: method === "upi" ? "Payment received (UPI)" : "Payment received (cash)", createdAt: at });
+      money[acct(method)] += amount;
       balance.set(c.id, owed - amount);
     }
 
@@ -281,6 +342,7 @@ function generate(now: Date) {
 
       const saleId = randomUUID();
       sales.push({ id: saleId, customerId: customer?.id ?? null, totalPaise: total, paidPaise: paid, paymentMethod: method, source: "seed", createdAt: at });
+      if (paid > 0) money[method === "upi" ? "bank" : "cash"] += paid;
       for (const l of lines) {
         saleItems.push({ saleId, productId: l.p.id, quantity: l.q, unitPricePaise: l.price, totalPaise: lineTotalPaise(l.q, l.price), costPricePaise: l.cost });
         movements.push({ productId: l.p.id, changeQty: -l.q, reason: "sale", referenceId: saleId, createdAt: at });
@@ -306,19 +368,44 @@ function generate(now: Date) {
     }
 
     // Expenses
+    // Expenses: fixed costs go from the bank, small ones from the drawer.
     const spend = (category: Row<"expenses">["category"], rupees: number, description: string, hour: number) => {
       const at = istAt(day, hour, Math.floor(between(0, 60)));
-      if (isPast(at)) expenses.push({ category, amountPaise: paise(rupees), description, source: "seed", createdAt: at });
+      if (!isPast(at)) return;
+      const fixed = category === "rent" || category === "salary" || category === "electricity";
+      const method = payFrom(fixed ? "bank" : "cash", paise(rupees), at);
+      expenses.push({ category, amountPaise: paise(rupees), description, method, source: "seed", createdAt: at });
     };
-    if (dayOfMonth === 1) {
-      spend("rent", 11000, "Dukaan ka kiraya", 10);
-      spend("salary", 7500, "Helper (Raju) ki salary", 11);
+    for (const f of FIXED_COSTS) {
+      if (dayOfMonth !== f.day) continue;
+      const amount = f.kind === "electricity" ? round10(day.slice(5, 7) === "10" ? between(3600, 4200) : between(2800, 3400)) : f.amount;
+      spend(f.kind, amount, f.title, f.kind === "electricity" ? 12 : f.kind === "rent" ? 10 : 11);
     }
-    if (dayOfMonth === 6) spend("electricity", round10(day.slice(5, 7) === "10" ? between(3600, 4200) : between(2800, 3400)), "Bijli ka bill", 12);
     if (chance(0.3)) spend("delivery", round10(between(80, 250)), "Home delivery (rickshaw)", Math.floor(between(11, 20)));
     if (dayOfMonth % 10 === 3) spend("packaging", round10(between(300, 600)), "Polythene aur kagaz ke lifafe", 10);
     if (chance(0.03)) spend("maintenance", round10(between(300, 1200)), pick(["Fridge repair", "Tube light badli", "Weighing scale service"]), 15);
     if (day === "2026-11-03") spend("other", 1500, "Diwali decoration aur lights", 16);
+
+    // Closing: extra cash goes to the bank, and on Sunday night the owner takes the week's
+    // household money.
+    const closeAt = istAt(day, 21, 45);
+    if (isPast(closeAt)) {
+      if (weekday === 0) {
+        const amount = paise(OWNER_WEEKLY_WITHDRAWAL);
+        const from = money.cash >= amount + paise(3000) ? "cash" : "bank";
+        money[from] -= amount;
+        cashEntries.push({ account: from, kind: "owner_withdrawal", amountPaise: -amount, note: "Ghar kharch", source: "seed", createdAt: closeAt });
+      }
+      if (money.cash > paise(25000)) transfer("cash", money.cash - paise(10000), istAt(day, 21, 50), "Galle se bank mein jama");
+      dailyMoney.push({ day, cash: money.cash, bank: money.bank });
+    }
+    if (day === BIG_BUY.day) {
+      const at = istAt(day, 13);
+      if (isPast(at)) {
+        payFrom("bank", paise(BIG_BUY.amount), at);
+        cashEntries.push({ account: "bank", kind: "other", amountPaise: -paise(BIG_BUY.amount), note: BIG_BUY.note, source: "seed", createdAt: at });
+      }
+    }
   }
 
   const products: Row<"products">[] = prods.map((p) => ({
@@ -332,6 +419,9 @@ function generate(now: Date) {
     quantity: roundQty(stock.get(p.id)!),
     minStock: p.min,
     supplierId: supplierIds[p.supplier],
+    packSize: PACK_SIZE[p.name] ?? 1,
+    shelfLifeDays: SHELF_LIFE_DAYS[p.name] ?? null,
+    essential: ESSENTIALS.includes(p.name),
     createdAt: istAt(SEED_START, 6),
     updatedAt: now,
   }));
@@ -346,5 +436,20 @@ function generate(now: Date) {
     { title: "Diwali ka stock order dena", type: "stock", dueAt: istAt("2026-10-24", 10), status: "done" },
   ];
 
-  return { store, suppliers, products, customers, purchases, purchaseItems, sales, saleItems, movements, ledger, expenses, reminders };
+  // Fixed costs fall due next on their day of the month after today.
+  const nextOn = (dom: number) => {
+    let d = `${today.slice(0, 8)}${String(dom).padStart(2, "0")}`;
+    if (d <= today) d = addMonths(d, 1);
+    return d;
+  };
+  const obligations: Row<"obligations">[] = FIXED_COSTS.map((f) => ({
+    kind: f.kind,
+    title: f.title,
+    amountPaise: paise(f.amount),
+    nextDueOn: nextOn(f.day),
+    recurrence: "monthly",
+    createdAt: istAt(SEED_START, 6),
+  }));
+
+  return { store, suppliers, products, customers, purchases, purchaseItems, supplierPayments, sales, saleItems, movements, ledger, expenses, reminders, obligations, cashEntries, money, dailyMoney };
 }

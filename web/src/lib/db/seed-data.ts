@@ -25,13 +25,13 @@ export type SupplierKey = "sharma" | "agarwal" | "amul" | "fmcg" | "snacks";
 
 export const STORE = { name: "Gupta Kirana Store", city: "Lucknow", phone: "+91 98390 12345", preferredLanguage: "hi-IN" };
 
-export const SUPPLIERS: Record<SupplierKey, { name: string; phone: string; address: string; visitDays: number[] }> = {
-  // visitDays: 0 = Sunday ... 6 = Saturday
-  sharma: { name: "Sharma Traders", phone: "+91 94150 22331", address: "Aminabad, Lucknow", visitDays: [1, 4] },
-  agarwal: { name: "Agarwal Wholesale", phone: "+91 98391 40876", address: "Yahiyaganj, Lucknow", visitDays: [3] },
-  amul: { name: "Amul Distributor (Kapoor Agencies)", phone: "+91 99350 61200", address: "Alambagh, Lucknow", visitDays: [0, 1, 2, 3, 4, 5, 6] },
-  fmcg: { name: "Verma FMCG Distributors", phone: "+91 97920 55418", address: "Chowk, Lucknow", visitDays: [2, 5] },
-  snacks: { name: "Lucknow Snacks & Beverages", phone: "+91 90055 73021", address: "Indira Nagar, Lucknow", visitDays: [6] },
+export const SUPPLIERS: Record<SupplierKey, { name: string; phone: string; address: string; visitDays: number[]; creditDays: number }> = {
+  // visitDays: 0 = Sunday ... 6 = Saturday. creditDays: bill due this many days after delivery.
+  sharma: { name: "Sharma Traders", phone: "+91 94150 22331", address: "Aminabad, Lucknow", visitDays: [1, 4], creditDays: 7 },
+  agarwal: { name: "Agarwal Wholesale", phone: "+91 98391 40876", address: "Yahiyaganj, Lucknow", visitDays: [3], creditDays: 15 },
+  amul: { name: "Amul Distributor (Kapoor Agencies)", phone: "+91 99350 61200", address: "Alambagh, Lucknow", visitDays: [0, 1, 2, 3, 4, 5, 6], creditDays: 0 },
+  fmcg: { name: "Verma FMCG Distributors", phone: "+91 97920 55418", address: "Chowk, Lucknow", visitDays: [2, 5], creditDays: 10 },
+  snacks: { name: "Lucknow Snacks & Beverages", phone: "+91 90055 73021", address: "Indira Nagar, Lucknow", visitDays: [6], creditDays: 7 },
 };
 
 export const PRODUCTS: SeedProduct[] = [
@@ -110,6 +110,38 @@ export const PRODUCTS: SeedProduct[] = [
   { name: "Kaju 250g", aliases: ["kaju", "cashew"], category: "Dry Fruits", unit: "packet", buy: 235, sell: 260, min: 3, pop: 0.6, qty: [1], supplier: "agarwal", festive: true },
   { name: "Kishmish 250g", aliases: ["kishmish", "raisins"], category: "Dry Fruits", unit: "packet", buy: 88, sell: 100, min: 3, pop: 0.6, qty: [1], supplier: "agarwal", festive: true },
 ];
+
+// Ordering units (in the product's unit): what a supplier sells in one go. Others come singly.
+export const PACK_SIZE: Record<string, number> = {
+  "Aata (loose)": 25, "Chawal (Sona Masoori, loose)": 25, "Cheeni (loose)": 25, "Toor Dal (loose)": 5, "Moong Dal (loose)": 5,
+  "Chana Dal (loose)": 5, "Besan (loose)": 5, "Poha (loose)": 5, "Suji (loose)": 5, "Maida (loose)": 5,
+  "Fortune Mustard Oil 1L": 12, "Fortune Refined Oil 1L": 12, "Aashirvaad Aata 5kg": 4,
+  "Amul Taaza Milk 500ml": 12, "Amul Gold Milk 500ml": 12, Eggs: 30, "Bread (Harvest Gold)": 6,
+  "Maggi Masala Noodles 70g": 12, "Parle-G Biscuit": 24, "Britannia Good Day": 12, "Lay's Chips": 12, Kurkure: 12,
+  "Frooti 160ml": 24, "Bisleri Water 1L": 12, "Coca-Cola 750ml": 6, "Tata Salt 1kg": 10,
+  "Lifebuoy Soap 100g": 4, "Clinic Plus Shampoo Sachet": 16, "Rin Bar": 6, "Vim Bar": 6, "Matchbox (Ship)": 10,
+};
+// Days a delivery stays sellable (only the short ones matter).
+export const SHELF_LIFE_DAYS: Record<string, number> = {
+  "Amul Taaza Milk 500ml": 2, "Amul Gold Milk 500ml": 2, "Amul Dahi 400g": 7, "Amul Paneer 200g": 7, "Bread (Harvest Gold)": 4, Eggs: 14, "Amul Butter 100g": 90,
+};
+// Running out of these sends customers to another shop.
+export const ESSENTIALS = [
+  "Aata (loose)", "Chawal (Sona Masoori, loose)", "Cheeni (loose)", "Toor Dal (loose)", "Fortune Mustard Oil 1L",
+  "Amul Taaza Milk 500ml", "Amul Gold Milk 500ml", "Bread (Harvest Gold)", "Eggs", "Tata Salt 1kg", "Tata Tea Premium 250g",
+];
+
+// Money: the drawer and bank on day one, and the shop's fixed monthly payments (rupees).
+export const OPENING_CASH = { drawer: 8000, bank: 22000 };
+export const FIXED_COSTS: { kind: "rent" | "salary" | "electricity"; title: string; amount: number; day: number }[] = [
+  { kind: "rent", title: "Dukaan ka kiraya", amount: 11000, day: 1 },
+  { kind: "salary", title: "Helper (Raju) ki salary", amount: 7500, day: 1 },
+  { kind: "electricity", title: "Bijli ka bill", amount: 3200, day: 6 },
+];
+/** The owner's weekly take-home for the household, from the drawer on Sunday night. */
+export const OWNER_WEEKLY_WITHDRAWAL = 7000;
+/** A one-off equipment purchase (not a running cost, so not in profit). */
+export const BIG_BUY = { day: "2026-10-12", amount: 18000, note: "Deep freezer (second hand)" };
 
 // End the demo with these items below their minimum, so the low-stock alert has something to show.
 export const LOW_AT_END = ["Cheeni (loose)", "Fortune Mustard Oil 1L", "Maggi Masala Noodles 70g", "Surf Excel 1kg"];

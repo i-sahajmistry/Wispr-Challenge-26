@@ -23,6 +23,20 @@ export function addDays(day: string, days: number): string {
   return new Date(Date.parse(`${day}T00:00:00.000Z`) + days * 86_400_000).toISOString().slice(0, 10);
 }
 
+/** Adds whole months to a "YYYY-MM-DD" string, keeping the day (clamped to the month's end). */
+export function addMonths(day: string, months: number): string {
+  const [y, m, d] = day.split("-").map(Number);
+  const first = new Date(Date.UTC(y, m - 1 + months, 1));
+  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  return `${first.getUTCFullYear()}-${String(first.getUTCMonth() + 1).padStart(2, "0")}-${String(Math.min(d, last)).padStart(2, "0")}`;
+}
+
+/** Days in the month of a "YYYY-MM-DD" string. */
+export function daysInMonth(day: string): number {
+  const [y, m] = day.split("-").map(Number);
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
 /** [start, end) of India-time ranges, for queries. */
 export function istRange(kind: "today" | "yesterday" | "week" | "month" | "last_month", now: Date = new Date()) {
   const today = istDate(now);

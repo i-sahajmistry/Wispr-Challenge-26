@@ -10,8 +10,8 @@ import "./globals.css";
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "KaamSaathi",
-  description: "Voice-first shop assistant: sales, stock and udhar, just by speaking.",
+  title: "Dukaan CFO",
+  description: "Every shop deserves a CFO: real profit, cash, what to buy and what to do today, by voice.",
 };
 
 export const viewport: Viewport = { themeColor: "#ffffff" };
@@ -19,7 +19,7 @@ export const viewport: Viewport = { themeColor: "#ffffff" };
 async function StoreName() {
   await connection();
   const store = await getStore();
-  return <>{store?.name ?? "KaamSaathi"}</>;
+  return <>{store?.name ?? "Dukaan CFO"}</>;
 }
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -28,7 +28,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="flex min-h-full flex-col font-sans">
         <TopBar
           storeName={
-            <Suspense fallback="KaamSaathi">
+            <Suspense fallback="Dukaan CFO">
               <StoreName />
             </Suspense>
           }

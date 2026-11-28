@@ -7,7 +7,7 @@ import { formatINR } from "@/lib/format";
 import { getInventory } from "@/lib/queries";
 import InventoryList from "./InventoryList";
 
-export const metadata: Metadata = { title: "Stock · KaamSaathi" };
+export const metadata: Metadata = { title: "Stock · Dukaan CFO" };
 
 export default function InventoryPage({ searchParams }: PageProps<"/inventory">) {
   return (

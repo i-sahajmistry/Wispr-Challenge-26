@@ -3,14 +3,18 @@ import { schema, type Executor } from "@/lib/db";
 import { lineTotalPaise, roundQty } from "@/lib/money";
 import { ServiceError, assertPositiveQty } from "@/lib/services/errors";
 import { moveStock } from "@/lib/services/inventory";
+import { addDays, istDate } from "@/lib/time";
 
 const { purchases, purchaseItems, products, suppliers } = schema;
 
 export type PurchaseInput = {
   supplierId: string;
   items: { productId: string; quantity: number; unitCostPaise?: number }[];
-  /** Paid to the supplier now. Defaults to the full amount; the rest is owed to the supplier. */
+  /** Paid to the supplier now. Defaults to the supplier's terms: nothing for a supplier who gives
+   *  credit (the bill is due after their credit days), everything for one who doesn't. */
   paidPaise?: number;
+  /** How the part paid now was paid. */
+  method?: "cash" | "upi";
   /** Save a new buying price on the product when the bill's price differs. */
   updateCost?: boolean;
   at?: Date;
@@ -24,7 +28,7 @@ export async function recordPurchase(ex: Executor, input: PurchaseInput) {
   if (input.items.length === 0) throw new ServiceError("invalid", "Add at least one item.");
   input.items.forEach((i) => assertPositiveQty(i.quantity));
   return ex.transaction(async (tx) => {
-    const [supplier] = await tx.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, input.supplierId));
+    const [supplier] = await tx.select({ id: suppliers.id, creditDays: suppliers.creditDays }).from(suppliers).where(eq(suppliers.id, input.supplierId));
     if (!supplier) throw new ServiceError("not_found", "Supplier not found.");
     const ids = [...new Set(input.items.map((i) => i.productId))];
     const rows = await tx.select().from(products).where(inArray(products.id, ids)).for("update");
@@ -37,9 +41,13 @@ export async function recordPurchase(ex: Executor, input: PurchaseInput) {
       return { product, quantity, unitCostPaise, totalPaise: lineTotalPaise(quantity, unitCostPaise) };
     });
     const totalPaise = lines.reduce((s, l) => s + l.totalPaise, 0);
-    const paidPaise = Math.min(Math.max(input.paidPaise ?? totalPaise, 0), totalPaise);
+    const paidPaise = Math.min(Math.max(input.paidPaise ?? (supplier.creditDays > 0 ? 0 : totalPaise), 0), totalPaise);
+    const dueOn = paidPaise < totalPaise ? addDays(istDate(input.at ?? new Date()), supplier.creditDays) : null;
     const at = input.at ? { createdAt: input.at } : {};
-    const [purchase] = await tx.insert(purchases).values({ supplierId: supplier.id, totalPaise, paidPaise, ...at }).returning();
+    const [purchase] = await tx
+      .insert(purchases)
+      .values({ supplierId: supplier.id, totalPaise, paidPaise, method: input.method ?? "cash", dueOn, ...at })
+      .returning();
     await tx.insert(purchaseItems).values(
       lines.map((l) => ({ purchaseId: purchase.id, productId: l.product.id, quantity: l.quantity, unitCostPaise: l.unitCostPaise, totalPaise: l.totalPaise })),
     );

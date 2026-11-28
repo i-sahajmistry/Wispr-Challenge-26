@@ -11,7 +11,8 @@
     "db:reset": "tsx scripts/db.ts reset",
     "db:seed": "tsx scripts/db.ts seed",
     "db:check": "tsx scripts/db.ts check",
-    "assistant:check": "tsx --conditions=react-server scripts/check-assistant.ts"
+    "assistant:check": "tsx --conditions=react-server scripts/check-assistant.ts",
+    "engine:check": "tsx scripts/check-engine.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

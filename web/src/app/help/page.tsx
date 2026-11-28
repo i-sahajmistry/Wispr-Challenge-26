@@ -3,7 +3,7 @@ import Link from "next/link";
 import { BoxIcon, CartIcon, ChartIcon, CheckIcon, MicIcon, UsersIcon } from "@/components/ui/icons";
 import { Card, PageTitle } from "@/components/ui/kit";
 
-export const metadata: Metadata = { title: "Help · KaamSaathi" };
+export const metadata: Metadata = { title: "Help · Dukaan CFO" };
 
 const GUIDES = [
   {
@@ -31,7 +31,7 @@ const GUIDES = [
 export default function HelpPage() {
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8">
-      <PageTitle title="Help" subtitle="KaamSaathi aapki dukaan ka hisaab rakhta hai. Bas boliye." />
+      <PageTitle title="Help" subtitle="Dukaan CFO aapki dukaan ka hisaab aur paisa sambhalta hai. Bas boliye." />
 
       <Card className="flex flex-col gap-4 md:flex-row md:items-center">
         <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-brand-soft text-brand-dark">
@@ -42,7 +42,7 @@ export default function HelpPage() {
           <ol className="mt-2 flex list-decimal flex-col gap-1 pl-6 text-lg">
             <li>Tap the green mic button.</li>
             <li>Speak in Hindi, Hinglish or English, the way you normally talk.</li>
-            <li>Check what KaamSaathi heard, then tap Confirm to save.</li>
+            <li>Check what Dukaan CFO heard, then tap Confirm to save.</li>
           </ol>
         </div>
         <Link href="/assistant?listen=1" className="flex min-h-14 items-center justify-center gap-2 rounded-xl bg-brand px-6 text-lg font-bold text-white hover:bg-brand-dark">
@@ -79,7 +79,7 @@ export default function HelpPage() {
           {[
             "Nothing is saved until you confirm it.",
             "Voice recordings are not stored. Only the text of what you said is used.",
-            "KaamSaathi will never ask for your OTP, bank details, passwords or Aadhaar number.",
+            "Dukaan CFO will never ask for your OTP, bank details, passwords or Aadhaar number.",
           ].map((t) => (
             <li key={t} className="flex items-start gap-3">
               <CheckIcon size={24} className="mt-0.5 shrink-0 text-brand" />

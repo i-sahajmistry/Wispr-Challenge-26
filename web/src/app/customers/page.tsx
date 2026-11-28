@@ -7,7 +7,7 @@ import { formatINR } from "@/lib/format";
 import { getCustomers } from "@/lib/queries";
 import CustomerList from "./CustomerList";
 
-export const metadata: Metadata = { title: "Customer Udhar · KaamSaathi" };
+export const metadata: Metadata = { title: "Customer Udhar · Dukaan CFO" };
 
 export default function CustomersPage() {
   return (

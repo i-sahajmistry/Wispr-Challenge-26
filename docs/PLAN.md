@@ -70,11 +70,13 @@ Rules that stay in force:
 
 **Seed data** for Gupta Kirana Store, Lucknow, tuned so the demo story happens on its own:
 - 57 products and 35 customers, with about 90 days of sales history (bills with item-level cost)
-- opening cash, and supplier terms:
+- opening cash (drawer ₹8,000, bank ₹22,000 ninety days ago), and supplier terms:
   - Sharma 7 days, Agarwal 15, FMCG 10, Snacks 7
   - Amul: pay on delivery
 - open payables, one of them due this week
-- obligations: salary ₹8,000 on 1 Dec, rent ₹12,000 on 5 Dec, electricity ~₹2,500 on 10 Dec
+- obligations: rent ₹11,000 and salary ₹7,500 on the 1st, electricity ₹3,200 on the 6th (all paid from the bank)
+- owner withdraws ₹7,000 every Sunday night; a ₹18,000 second-hand deep freezer bought on 12 Oct
+- the drawer is deposited to the bank when it passes ₹25,000; neither account ever goes below zero
 - cooking oil overstocked at about 18 days of cover; a couple of slow movers
 - milk, bread and eggs with shelf life
 - three customers overdue on udhaar
@@ -270,7 +272,7 @@ The pipeline is: speech → text (Sarvam) → LLM fills a flat intent JSON → s
 | Phase | Work | When |
 |---|---|---|
 | 0 ✅ | **Voice entries finish.**<br>• Fix the two known parse issues: the LLM sometimes drops a second item; "100 diye, baaki udhaar" with items is read as plain udhaar.<br>• Add write cases to `assistant:check`.<br>• Browser-check the Confirm / Cancel card. | Sat |
-| 1 | **Ledger + profit.**<br>• Schema migration.<br>• Seed tuning (section 3).<br>• `snapshot.ts`, `profit.ts`, cash position.<br>• `/profit` and the Home tiles.<br>• Reconciliation in `db:check`. | Sat |
+| 1 ✅ | **Ledger + profit.**<br>• Schema migration.<br>• Seed tuning (section 3).<br>• `books.ts` (period books, payables, cash position), `profit.ts`, `flows.ts`.<br>• `/profit` and the Home tiles.<br>• Reconciliation in `db:check`. | Sat |
 | 2 | **Forecasts.**<br>• `demand.ts`, `cashflow.ts`.<br>• `/forecast` dashboard.<br>• Backtest in `engine:check`. | Sat night – Sun AM |
 | 3 | **Optimizer.**<br>• `optimizer.ts` with the liquidity loop.<br>• `/plan`. | Sun |
 | 4 | **Decisions + simulator.**<br>• `decisions.ts` briefing on Home.<br>• `simulate.ts` + `/simulate` + Recover. | Sun |
