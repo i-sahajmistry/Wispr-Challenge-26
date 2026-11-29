@@ -22,6 +22,14 @@ export function verifyEntry(intent: Intent, text: string, userText: string, cata
   const rules = parseTextWithRules(text, catalog);
   const t = normalize(text.replace(/(\d)\.(\d)/g, "$1point$2"));
 
+  // A running cost: the amount and category the LLM missed are taken from the words actually said.
+  if (name === "record_expense") {
+    const ruled = rules.intent === "record_expense" ? rules : null;
+    const amount = keep(intent.amount_rupees) ?? ruled?.amount_rupees ?? numbersIn(userText).at(-1) ?? null;
+    const method = payment_method === "upi" || payment_method === "cash" ? payment_method : /\b(upi|gpay|phonepe|paytm|online)\b/.test(t) ? "upi" : /\b(cash|nakad|naqad)\b/.test(t) ? "cash" : null;
+    return { ...intent, items: [], amount_rupees: amount, expense_category: intent.expense_category ?? ruled?.expense_category ?? null, payment_method: method };
+  }
+
   // "Sharma ko 5000 diye" with Sharma a supplier: the shop paid them, whatever the LLM called it.
   let { supplier, days_ago } = intent;
   if ((name === "record_credit" || name === "record_payment" || name === "record_sale") && !intent.items.length && rules.intent === "pay_supplier") {
@@ -110,8 +118,5 @@ export function verifyEntry(intent: Intent, text: string, userText: string, cata
     }
   }
 
-  // "Pichli entry cancel karo" names no kind of entry, but the LLM often guesses one ("sale"), which
-  // would skip a newer payment. Only a kind the owner said (bill, udhaar, payment, maal) counts.
-  const entry_kind = name === "undo_entry" && rules.intent === "undo_entry" ? rules.entry_kind : intent.entry_kind;
-  return { ...intent, intent: name, items, paid_rupees: paid, stock_change, payment_method, min_stock, supplier, days_ago, entry_kind };
+  return { ...intent, intent: name, items, paid_rupees: paid, stock_change, payment_method, min_stock, supplier, days_ago };
 }

@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { ArrowRightIcon, SearchIcon } from "@/components/ui/icons";
 import { Badge, Card, EmptyState } from "@/components/ui/kit";
 import { formatDate, formatINR } from "@/lib/format";
+import { useI18n } from "@/lib/i18n/client";
 import type { CustomerRow } from "@/lib/queries";
 
 const DAY = 86_400_000;
@@ -17,6 +18,7 @@ function overdue(c: CustomerRow, now: number) {
 }
 
 export default function CustomerList({ customers, now }: { customers: CustomerRow[]; now: string }) {
+  const { t, locale } = useI18n();
   const [query, setQuery] = useState("");
   const [onlyOwing, setOnlyOwing] = useState(true);
   const nowMs = Date.parse(now);
@@ -35,7 +37,7 @@ export default function CustomerList({ customers, now }: { customers: CustomerRo
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-2">
           <label htmlFor="customer-search" className="text-base font-semibold">
-            Find a customer
+            {t("Find a customer")}
           </label>
           <div className="relative">
             <SearchIcon size={22} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
@@ -44,17 +46,17 @@ export default function CustomerList({ customers, now }: { customers: CustomerRo
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Name or phone number"
+              placeholder={t("Name or phone number")}
               className="min-h-14 w-full rounded-xl border border-line bg-card pl-12 pr-4 text-lg outline-none focus:border-brand focus:ring-2 focus:ring-brand-soft"
             />
           </div>
         </div>
 
-        <div role="group" aria-label="Show" className="flex flex-wrap gap-2">
+        <div role="group" aria-label={t("Show")} className="flex flex-wrap gap-2">
           {(
             [
-              [true, `Udhar pending (${owingCount})`],
-              [false, `All customers (${customers.length})`],
+              [true, t("Credit pending ({n})", { n: owingCount })],
+              [false, t("All customers ({n})", { n: customers.length })],
             ] as const
           ).map(([value, label]) => (
             <button
@@ -72,7 +74,7 @@ export default function CustomerList({ customers, now }: { customers: CustomerRo
         </div>
 
         {shown.length === 0 ? (
-          <EmptyState title={query ? `“${query}” naam ka koi customer nahi mila.` : "Kisi ka udhar baaki nahi hai. 🎉"} />
+          <EmptyState title={query ? t("No customer matches “{query}”.", { query }) : t("No one owes you anything. 🎉")} />
         ) : (
           <ul className="flex flex-col divide-y divide-line">
             {shown.map((c) => {
@@ -89,9 +91,9 @@ export default function CustomerList({ customers, now }: { customers: CustomerRo
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-semibold">{c.name}</p>
                       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base text-muted">
-                        {late && <Badge tone="red">Overdue</Badge>}
+                        {late && <Badge tone="red">{t("Overdue")}</Badge>}
                         <span className="truncate">
-                          {c.lastPayment ? `Paid ${formatDate(c.lastPayment)}` : c.lastVisit ? `Visited ${formatDate(c.lastVisit)}` : (c.phone ?? "")}
+                          {c.lastPayment ? t("Paid {date}", { date: formatDate(c.lastPayment, locale) }) : c.lastVisit ? t("Visited {date}", { date: formatDate(c.lastVisit, locale) }) : (c.phone ?? "")}
                         </span>
                       </p>
                     </div>
@@ -99,7 +101,7 @@ export default function CustomerList({ customers, now }: { customers: CustomerRo
                       {c.balancePaise > 0 ? (
                         <span className={`num text-xl font-bold ${late ? "text-danger" : "text-warn"}`}>{formatINR(c.balancePaise)}</span>
                       ) : (
-                        <Badge tone="green">No dues</Badge>
+                        <Badge tone="green">{t("No dues")}</Badge>
                       )}
                     </div>
                     <ArrowRightIcon size={22} className="hidden shrink-0 text-faint sm:block" />

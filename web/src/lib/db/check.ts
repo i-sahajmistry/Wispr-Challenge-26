@@ -28,7 +28,7 @@ const CHECKS: { name: string; query: string }[] = [
             from sales s left join customer_ledger l on l.reference_id = s.id and l.type = 'credit_sale'
             group by s.id having s.total_paise - s.paid_paise <> coalesce(sum(l.amount_paise), 0)`,
   },
-  { name: "Udhar is always tied to a customer", query: `select id from sales where customer_id is null and paid_paise < total_paise` },
+  { name: "Credit is always tied to a customer", query: `select id from sales where customer_id is null and paid_paise < total_paise` },
   {
     name: "Stock deducted for each bill matches its items",
     query: `select i.sale_id, i.product_id, i.q as sold, coalesce(m.q, 0) as deducted
@@ -51,7 +51,7 @@ const CHECKS: { name: string; query: string }[] = [
             group by p.id having p.total_paise <> sum(i.total_paise)`,
   },
   {
-    name: "No customer's running udhar balance goes below zero (no unrecorded advances)",
+    name: "No customer's running credit balance goes below zero (no unrecorded advances)",
     query: `select customer_id, min(running) as lowest from (
               select customer_id, sum(amount_paise) over (partition by customer_id order by created_at, amount_paise desc
                      rows between unbounded preceding and current row) as running
@@ -107,10 +107,7 @@ export async function stats(db: Executor) {
     udhar: await q(`select c.name, round(sum(l.amount_paise) / 100.0) as owes_rs from customer_ledger l join customers c on c.id = l.customer_id
                     group by c.name having sum(l.amount_paise) > 0 order by 2 desc`),
     lowStock: await q(`select name, quantity, min_stock, unit from products where quantity < min_stock order by name`),
-    // Paid at delivery and paid later (supplier_payments linked to the bill) both reduce what's due.
-    supplierDues: await q(`select s.name, round(sum(p.total_paise - p.paid_paise - coalesce(sp.paid, 0)) / 100.0) as due_rs
-                           from purchases p join suppliers s on s.id = p.supplier_id
-                           left join (select purchase_id, sum(amount_paise) as paid from supplier_payments where purchase_id is not null group by purchase_id) sp on sp.purchase_id = p.id
-                           group by s.name having sum(p.total_paise - p.paid_paise - coalesce(sp.paid, 0)) > 0 order by 2 desc`),
+    supplierDues: await q(`select s.name, round(sum(p.total_paise - p.paid_paise) / 100.0) as due_rs from purchases p join suppliers s on s.id = p.supplier_id
+                           group by s.name having sum(p.total_paise - p.paid_paise) > 0`),
   };
 }

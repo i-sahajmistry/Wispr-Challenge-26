@@ -1,5 +1,6 @@
 // Shared building blocks for the daylight theme: big type, big targets, labelled icons.
 import Link from "next/link";
+import Tx from "@/components/ui/Tx";
 
 export function Card({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return <section className={`rounded-2xl border border-line bg-card p-5 shadow-sm sm:p-6 ${className}`}>{children}</section>;
@@ -30,7 +31,7 @@ export function StatCard(props: { icon: React.ReactNode; label: string; value: s
       <span className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl ${TONES[props.tone ?? "green"]}`}>{props.icon}</span>
       <div className="min-w-0">
         <p className="text-base font-medium text-muted">{props.label}</p>
-        <p className="num whitespace-nowrap text-[30px] font-bold leading-tight">{props.value}</p>
+        <p className="num text-[30px] font-bold leading-tight">{props.value}</p>
         {props.note && <div className="mt-1 text-base text-muted">{props.note}</div>}
       </div>
     </div>
@@ -49,7 +50,7 @@ export function Badge({ tone = "gray", children }: { tone?: Tone; children: Reac
 }
 
 /** Section heading inside a card, with an optional "View all" link. */
-export function CardHeader({ icon, title, href, linkLabel = "View all" }: { icon?: React.ReactNode; title: string; href?: string; linkLabel?: string }) {
+export function CardHeader({ icon, title, href, linkLabel }: { icon?: React.ReactNode; title: string; href?: string; linkLabel?: string }) {
   return (
     <div className="mb-3 flex items-center justify-between gap-3">
       <h2 className="flex items-center gap-2 text-xl font-bold">
@@ -58,7 +59,7 @@ export function CardHeader({ icon, title, href, linkLabel = "View all" }: { icon
       </h2>
       {href && (
         <Link href={href} className="flex min-h-12 items-center rounded-lg px-2 text-base font-semibold text-brand-dark hover:underline">
-          {linkLabel} →
+          {linkLabel ?? <Tx k="View all" />} →
         </Link>
       )}
     </div>

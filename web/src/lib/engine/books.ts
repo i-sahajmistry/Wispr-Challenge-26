@@ -58,7 +58,7 @@ export async function getPeriodBooks(from: string, to: string, now = new Date())
       from expenses
       where created_at >= ${start.toISOString()}::timestamptz and created_at < ${end.toISOString()}::timestamptz`),
   ]);
-  // Costs hit profit on the day they are paid (recorded as expenses), never as a daily share of the month.
+  // Costs hit profit when they are paid (recorded as expenses), never as a daily share of the month.
   const monthly = fixed.filter((f) => f.recurrence === "monthly");
   const pnl = buildPnl({
     revenuePaise: summary.salesPaise,

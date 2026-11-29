@@ -119,9 +119,9 @@ export async function getOfferCheck(supplierName: string | null, listPaise: numb
     full,
     usefulPaise,
     verdict: verdict as "take" | "part" | "skip",
-    part: { listPaise: part, ...partValue, lowest: part ? cashFor(part).lowest : before.lowest },
-    before: { lowest: before.lowest },
-    after: { lowest: fullCash.lowest, crunch: fullCash.crunch },
+    part: { listPaise: part, ...partValue, lowest: part ? cashFor(part).lowest : before.lowest, days: cashPoints(part ? cashFor(part) : before) },
+    before: { lowest: before.lowest, days: cashPoints(before) },
+    after: { lowest: fullCash.lowest, crunch: fullCash.crunch, days: cashPoints(fullCash) },
   };
 }
 

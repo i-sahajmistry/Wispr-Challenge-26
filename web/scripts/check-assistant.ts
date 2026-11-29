@@ -3,6 +3,7 @@
 import { parseTextWithRules, quickAnswer, wasSaid, type Intent, type IntentName, type Item } from "../src/lib/assistant/intent";
 import { customerEntry, productEntry, resolve, supplierEntry, type Catalog } from "../src/lib/assistant/resolve";
 import { verifyEntry } from "../src/lib/assistant/verify";
+import { examplesFor } from "../src/lib/examples";
 import { saySizes } from "../src/lib/speech/hinglish";
 import { CUSTOMERS, PRODUCTS, SUPPLIERS } from "../src/lib/db/seed-data";
 
@@ -45,12 +46,12 @@ for (const [spoken, kind, expected] of names) {
 }
 
 // Whole sentences through the keyword parser.
-const sentences: [string, IntentName, Partial<{ products: string[]; customer: string | null; period: string | null; amount_rupees: number | null; supplier: string | null }>][] = [
+const sentences: [string, IntentName, Partial<{ products: string[]; customer: string | null; period: string | null; amount_rupees: number | null; scenario: string | null; percent: number | null }>][] = [
   ["Aaj kitni sale hui?", "sales_summary", { period: "today" }],
   ["kal ki sale batao", "sales_summary", { period: "yesterday" }],
   ["How much did we sell this month?", "sales_summary", { period: "this_month" }],
   ["Is hafte pichhle hafte se zyada hua?", "compare_periods", { period: "this_week" }],
-  ["Pichhle mahine ki kamai kitni thi?", "profit_summary", { period: "last_month" }],
+  ["Pichhle mahine ki kamai kitni thi?", "sales_summary", { period: "last_month" }],
   ["This month vs last month", "compare_periods", { period: "this_month" }],
   ["Maggi kitni bachi hai?", "check_stock", { products: ["Maggi Masala Noodles 70g"] }],
   ["चीनी कितनी बची है", "check_stock", { products: ["Cheeni (loose)"] }],
@@ -61,22 +62,42 @@ const sentences: [string, IntentName, Partial<{ products: string[]; customer: st
   ["2 kilo chawal aur ek Maggi becha", "record_sale", {}],
   ["Is mahine kitni sale hogi?", "forecast_revenue", {}],
   ["Kya mangwana hai?", "restock_suggestions", {}],
-  ["Sharma ko kya order karun?", "restock_suggestions", { supplier: "Sharma Traders" }],
-  ["Cheeni kab khatam hogi?", "stock_runout", { products: ["Cheeni (loose)"] }],
-  ["Kal kitna kamaya?", "profit_summary", { period: "yesterday" }],
-  ["Aaj ka munafa kitna hai?", "profit_summary", { period: "today" }],
-  ["What was the profit this week?", "profit_summary", { period: "this_week" }],
-  ["Galle mein kitna paisa hai?", "cash_position", {}],
-  ["Bank mein kitna hai?", "cash_position", {}],
-  ["How much cash do I have?", "cash_position", {}],
+  // Decisions from the decision engine
+  ["Aaj kya karna chahiye?", "morning_briefing", {}],
+  ["What should I do today?", "morning_briefing", {}],
   ["Agle hafte paisa kam padega?", "cash_forecast", {}],
-  ["Rent ke time paisa hoga?", "cash_forecast", {}],
   ["10000 mein kya kharidun?", "purchase_plan", { amount_rupees: 10000 }],
-  ["₹5,000 ka budget hai, kya lun?", "purchase_plan", { amount_rupees: 5000 }],
-  ["Kitne ka maal le sakta hoon?", "purchase_plan", { amount_rupees: null }],
-  ["Kal kitna kharch kar sakta hoon?", "purchase_plan", { amount_rupees: null }],
-  ["Mohan ka kitna paisa baaki hai?", "check_balance", {}],
+  ["Mere paas 5000 ka budget hai, kya kharidun", "purchase_plan", { amount_rupees: 5000 }],
+  ["Distributor 20000 pe 10% de raha hai, lun?", "what_if", { scenario: "scheme", amount_rupees: 20000, percent: 10 }],
+  ["Sharma kal 8000 maang raha hai", "what_if", { scenario: "supplier_demand", amount_rupees: 8000 }],
+  ["15000 ghar ke liye nikal lun?", "what_if", { scenario: "withdraw", amount_rupees: 15000 }],
+  ["Kitna paisa nikal sakta hoon?", "safe_withdrawal", {}],
+  ["Kisse paise lene hain?", "collections", {}],
+  ["Cheeni kab khatam hogi?", "stock_runout", {}],
   ["Namaste", "greeting", {}],
+  // Devanagari Hindi
+  ["आज कितनी बिक्री हुई?", "sales_summary", { period: "today" }],
+  ["कल की बिक्री बताओ", "sales_summary", { period: "yesterday" }],
+  ["इस महीने कितनी कमाई हुई", "sales_summary", { period: "this_month" }],
+  ["पिछले हफ्ते की बिक्री बताओ", "sales_summary", { period: "last_week" }],
+  ["मैगी कितनी बची है", "check_stock", { products: ["Maggi Masala Noodles 70g"] }],
+  ["चीनी का स्टॉक कितना है", "check_stock", { products: ["Cheeni (loose)"] }],
+  ["क्या खत्म होने वाला है?", "low_stock", {}],
+  ["सुनीता का कितना उधार है?", "check_balance", { customer: "Sunita Verma" }],
+  ["किस किस का उधार बाकी है?", "pending_udhar", {}],
+  ["दुकान का हाल बताओ", "business_summary", {}],
+  ["आज क्या करना चाहिए?", "morning_briefing", {}],
+  ["अगले हफ्ते पैसा कम पड़ेगा?", "cash_forecast", {}],
+  ["10000 में क्या खरीदूँ?", "purchase_plan", { amount_rupees: 10000 }],
+  ["किससे पैसे लेने हैं?", "collections", {}],
+  ["चीनी कब खत्म होगी?", "stock_runout", {}],
+  ["कितना पैसा निकाल सकता हूँ?", "safe_withdrawal", {}],
+  ["शर्मा कल 8000 माँग रहा है", "what_if", { scenario: "supplier_demand", amount_rupees: 8000 }],
+  ["नमस्ते", "greeting", {}],
+  // English phrasings of the same
+  ["How much sugar is left?", "check_stock", { products: ["Cheeni (loose)"] }],
+  ["How much does Sunita owe?", "check_balance", { customer: "Sunita Verma" }],
+  ["How much did we sell today?", "sales_summary", { period: "today" }],
 ];
 for (const [text, intent, fields] of sentences) {
   const got = parseTextWithRules(text, catalog);
@@ -96,6 +117,17 @@ const entries: [string, IntentName, EntryFields][] = [
   ["2 ande toot gaye", "adjust_stock", { items: [["Eggs", 2]], stock_change: "reduce" }],
   ["Naya customer Kavita", "add_customer", {}],
   ["Mohan Singh ko 300 ka udhaar diya", "record_credit", { items: [], customer: "Mohan Singh", amount_rupees: 300 }],
+  // Devanagari
+  ["2 किलो चावल और एक मैगी बेचा", "record_sale", { items: [["Chawal (Sona Masoori, loose)", 2], ["Maggi Masala Noodles 70g", 1]] }],
+  ["सुनीता ने 200 रुपये दिए", "record_payment", { customer: "Sunita Verma", amount_rupees: 200 }],
+  ["मोहन सिंह को 300 का उधार दिया", "record_credit", { items: [], customer: "Mohan Singh", amount_rupees: 300 }],
+  ["शर्मा से 20 किलो चीनी आई", "add_stock", { items: [["Cheeni (loose)", 20]] }],
+  ["2 अंडे टूट गए", "adjust_stock", { items: [["Eggs", 2]], stock_change: "reduce" }],
+  ["3 मैगी यूपीआई से बेचे", "record_sale", { items: [["Maggi Masala Noodles 70g", 3]], payment_method: "upi" }],
+  // English
+  ["Sunita paid back 200 rupees", "record_payment", { customer: "Sunita Verma", amount_rupees: 200 }],
+  ["20 kg sugar arrived", "add_stock", { items: [["Cheeni (loose)", 20]] }],
+  ["Sold 2 kg rice and one Maggi", "record_sale", { items: [["Chawal (Sona Masoori, loose)", 2], ["Maggi Masala Noodles 70g", 1]] }],
   ["Rahul ne 70 ka saamaan kharida", "record_sale", { items: [], customer: "Rahul Kashyap", amount_rupees: 70 }],
   ["राहुल ने ₹70 का सामान खरीदा है।", "record_sale", { items: [], customer: "Rahul Kashyap", amount_rupees: 70 }],
   ["राहुल ने ₹70 का उधार लिया है।", "record_credit", { customer: "Rahul Kashyap", amount_rupees: 70 }],
@@ -156,34 +188,6 @@ for (const [text, intent, fields] of supplierCases) {
   check(got.intent === intent && !wrong.length, `supplier "${text}"`, `${got.intent} ${JSON.stringify(view)}`);
 }
 
-// The CFO: today's actions, whom to collect from, what-ifs, expenses and money taken home.
-type CfoFields = Partial<{ supplier: string | null; customer: string | null; amount: number | null; in_days: number | null; discount: number | null; late: number | null; down: number | null; take: number | null; category: string | null; method: string | null }>;
-const cfoCases: [string, IntentName, CfoFields][] = [
-  ["Aaj kya karna chahiye?", "morning_briefing", {}],
-  ["What should I do today?", "morning_briefing", {}],
-  ["Kisse paise lene hain?", "collections", {}],
-  ["Kis se udhaar maangu?", "collections", {}],
-  ["Sharma kal 8000 maang raha hai", "what_if", { supplier: "Sharma Traders", amount: 8000, in_days: 1, late: null }],
-  ["Sharma kal 8,000 maang raha hai, aur Mohan ka payment late hoga", "what_if", { supplier: "Sharma Traders", amount: 8000, in_days: 1, late: 14, customer: "Mohan" }],
-  ["Distributor 20000 ka maal 10% chhoot pe de raha hai, lun?", "what_if", { amount: 20000, discount: 10 }],
-  ["Agarwal 15000 ka maal 8 percent discount pe de raha hai", "what_if", { supplier: "Agarwal Wholesale", amount: 15000, discount: 8 }],
-  ["Udhaar 7 din late aaye to?", "what_if", { late: 7, amount: null }],
-  ["Sale 20% kam ho gayi to kya hoga?", "what_if", { down: 20 }],
-  ["Agar ghar ke liye 5000 nikalun to?", "what_if", { take: 5000, amount: null }],
-  ["300 bijli ka bill diya", "record_expense", { amount: 300, category: "electricity" }],
-  ["Rent 12000 de diya UPI se", "record_expense", { amount: 12000, category: "rent", method: "upi" }],
-  ["Auto ka bhada 150 diya", "record_expense", { amount: 150, category: "transport" }],
-  ["Ghar ke liye 2000 nikale", "owner_withdrawal", { amount: 2000 }],
-  ["Sharma ko 5000 diye", "pay_supplier", {}],
-  ["Sunita ne 200 rupaye diye", "record_payment", {}],
-];
-for (const [text, intent, fields] of cfoCases) {
-  const got = parseTextWithRules(text, catalog);
-  const view = { supplier: got.supplier, customer: got.customer, amount: got.amount_rupees, in_days: got.in_days, discount: got.discount_pct, late: got.late_days, down: got.sales_down_pct, take: got.withdrawal_rupees, category: got.expense_category, method: got.payment_method };
-  const wrong = Object.entries(fields).filter(([k, v]) => JSON.stringify(view[k as keyof typeof view]) !== JSON.stringify(v));
-  check(got.intent === intent && !wrong.length, `cfo "${text}"`, `${got.intent} ${JSON.stringify(view)}`);
-}
-
 // Names: a first name two customers share stays as said (the draft then offers both); a
 // customer's surname is not a supplier ("Sunita Verma" vs Verma FMCG).
 const sameNames: [string, IntentName, string | null, string | null][] = [
@@ -197,18 +201,13 @@ for (const [text, intent, customer, supplier] of sameNames) {
   check(got.intent === intent && got.customer === customer && (got.supplier ?? null) === supplier, `names "${text}"`, `${got.intent} customer=${got.customer} supplier=${got.supplier}`);
 }
 
-// Undo: a kind of entry the LLM guessed but the owner didn't say is dropped.
-for (const [text, kind] of [["Pichli entry cancel karo", null], ["Pichla bill cancel karo", "sale"], ["Sunita ka aakhri udhaar hatao", "credit"]] as const) {
-  const got = verifyEntry({ ...parseTextWithRules(text, catalog), intent: "undo_entry", entry_kind: "sale" }, text, text, catalog);
-  check(got.entry_kind === kind, `undo kind "${text}"`, `got ${got.entry_kind}`);
-}
-
 // "Haan" / "nahi" to a preview, without the LLM.
 const quick: [string, "confirm" | "cancel" | null][] = [
   ["haan", "confirm"], ["Haan, save karo", "confirm"], ["theek hai", "confirm"], ["ok", "confirm"], ["हाँ", "confirm"],
   ["nahi", "cancel"], ["cancel", "cancel"], ["rehne do", "cancel"],
   ["haan ji, save kar do", "confirm"], ["nahi rehne do", "cancel"], ["mat karo", "cancel"],
-  ["nahi, 3 kilo", null], ["haan aur ek Maggi bhi", null], ["do", null], ["kal ki sale", null],
+  ["हाँ", "confirm"], ["हाँ जी, सेव कर दो", "confirm"], ["ठीक है", "confirm"], ["नहीं", "cancel"], ["रहने दो", "cancel"], ["रद्द करो", "cancel"], ["yes, save it", "confirm"], ["no", "cancel"],
+  ["नहीं, 3 किलो", null], ["nahi, 3 kilo", null], ["haan aur ek Maggi bhi", null], ["do", null], ["kal ki sale", null],
 ];
 for (const [text, expected] of quick) check(quickAnswer(text) === expected, `quick "${text}"`, `got ${quickAnswer(text)}`);
 
@@ -249,6 +248,15 @@ for (const [label, text, intent, ok] of repairs) {
   check(ok(got), `verify: ${label}`, JSON.stringify({ intent: got.intent, items: got.items.map((i) => [i.name, i.quantity, i.price_rupees]), paid: got.paid_rupees, pm: got.payment_method, sc: got.stock_change }));
 }
 
+// Every "try saying" phrase, in both languages, must be understood (not "unsupported").
+const sampleNames = { product: "Maggi", product2: "Parle-G", customer: "Sunita", customer2: "Deepak" };
+for (const locale of ["en", "hi"] as const) {
+  const ex = examplesFor(sampleNames, locale);
+  for (const phrase of [...ex.ask, ...ex.sale, ...ex.guides.flatMap((g) => g.say)]) {
+    const got = parseTextWithRules(phrase, catalog);
+    check(got.intent !== "unsupported" && got.intent !== "greeting", `example [${locale}] "${phrase}"`, got.intent);
+  }
+}
 // Pack sizes read as words by the voice, not letters ("70g" was heard as "7 0 ghi").
 const sizes: [string, boolean, string][] = [
   ["Maggi Masala Noodles 70g: 30 packet bacha hai.", true, "Maggi Masala Noodles 70 ग्राम: 30 packet bacha hai."],

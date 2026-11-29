@@ -11,11 +11,10 @@ import {
   getUdharSummary,
   type InventoryItem,
 } from "@/lib/queries";
-import { getCashPosition, getPeriodBooks } from "@/lib/engine/books";
-import { getForecast } from "@/lib/engine/forecast";
-import { getPlan } from "@/lib/engine/plan";
+import { inr } from "@/lib/engine/fmt";
+import { attempt, getBriefing, getCollections, getForecast, getPlan, runWhatIf, type Scenario } from "@/lib/engine/advice";
+import { getSupplierOptions } from "@/lib/engine/advice";
 import { addDays, istDate, istDayStart } from "@/lib/time";
-import { collections, morningBriefing, whatIf } from "./cfo";
 import type { Intent, Period } from "./intent";
 import { resolve, type Catalog, type CatalogEntry } from "./resolve";
 
@@ -33,7 +32,8 @@ export type Card = {
  * customers with the same name, which the words alone can't.
  */
 export type Option = { label: string; say: string; fill?: boolean; customerId?: string };
-export type AssistantReply = { reply: string; card?: Card; options?: Option[] };
+/** `fallback: "engine"` means the decision engine could not answer (too little history), so the caller may answer from the shop data instead. */
+export type AssistantReply = { reply: string; card?: Card; options?: Option[]; fallback?: "engine" };
 
 export type Lang = Intent["language"];
 export const pick = (lang: Lang, hi: string, en: string) => (lang === "english" ? en : hi);
@@ -45,7 +45,7 @@ export const count = (n: number) => n.toLocaleString("en-IN");
 /** Names read aloud without pack details in brackets: "Cheeni (loose)" → "Cheeni". */
 export const spoken = (name: string) => name.replace(/\s*\(.*?\)/g, "").trim();
 
-const UNIT_HI: Record<string, string> = { kg: "kilo", litre: "litre", packet: "packet", piece: "piece", bottle: "bottle", dozen: "darjan" };
+const UNIT_HI: Record<string, string> = { kg: "किलो", litre: "लीटर", packet: "पैकेट", piece: "नग", bottle: "बोतल", dozen: "दर्जन" };
 const UNIT_EN: Record<string, [string, string]> = {
   kg: ["kg", "kg"], litre: ["litre", "litres"], packet: ["packet", "packets"], piece: ["piece", "pieces"], bottle: ["bottle", "bottles"], dozen: ["dozen", "dozen"],
 };
@@ -61,8 +61,7 @@ export function qty(lang: Lang, q: number, unit: string) {
 
 // --- Periods ------------------------------------------------------------------------------------
 
-/** `from` / `to`: the India dates the range covers (inclusive), for the profit engine. */
-type Range = { start: Date; end: Date; hi: string; en: string; current: boolean; day?: string; from: string; to: string };
+type Range = { start: Date; end: Date; hi: string; en: string; current: boolean; day?: string };
 
 const weekStart = (day: string) => addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
 const monthStart = (day: string) => `${day.slice(0, 7)}-01`;
@@ -78,57 +77,57 @@ function periodRange(period: Period | null, date: string | null, now: Date): Ran
   switch (period ?? "today") {
     case "yesterday": {
       const d = addDays(today, -1);
-      return { start: istDayStart(d), end: istDayStart(today), hi: "Kal", en: "Yesterday", current: false, day: d, from: d, to: d };
+      return { start: istDayStart(d), end: istDayStart(today), hi: "कल", en: "Yesterday", current: false, day: d };
     }
     case "this_week":
-      return { start: istDayStart(weekStart(today)), end: nowEnd, hi: "Is hafte ab tak", en: "This week so far", current: true, from: weekStart(today), to: today };
+      return { start: istDayStart(weekStart(today)), end: nowEnd, hi: "इस हफ़्ते अब तक", en: "This week so far", current: true };
     case "last_week": {
       const ws = weekStart(today);
-      return { start: istDayStart(addDays(ws, -7)), end: istDayStart(ws), hi: "Pichhle hafte", en: "Last week", current: false, from: addDays(ws, -7), to: addDays(ws, -1) };
+      return { start: istDayStart(addDays(ws, -7)), end: istDayStart(ws), hi: "पिछले हफ़्ते", en: "Last week", current: false };
     }
     case "this_month":
-      return { start: istDayStart(monthStart(today)), end: nowEnd, hi: "Is mahine ab tak", en: "This month so far", current: true, from: monthStart(today), to: today };
+      return { start: istDayStart(monthStart(today)), end: nowEnd, hi: "इस महीने अब तक", en: "This month so far", current: true };
     case "last_month":
-      return { start: istDayStart(prevMonthStart(today)), end: istDayStart(monthStart(today)), hi: "Pichhle mahine", en: "Last month", current: false, from: prevMonthStart(today), to: addDays(monthStart(today), -1) };
+      return { start: istDayStart(prevMonthStart(today)), end: istDayStart(monthStart(today)), hi: "पिछले महीने", en: "Last month", current: false };
     case "date": {
       const d = date && /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= today ? date : today;
       if (d === today) return periodRange("today", null, now);
-      return { start: istDayStart(d), end: istDayStart(addDays(d, 1)), hi: `${formatShortDate(at(d))} ko`, en: `On ${formatShortDate(at(d))}`, current: false, day: d, from: d, to: d };
+      return { start: istDayStart(d), end: istDayStart(addDays(d, 1)), hi: `${formatShortDate(at(d))} को`, en: `On ${formatShortDate(at(d))}`, current: false, day: d };
     }
     default:
-      return { start: istDayStart(today), end: nowEnd, hi: "Aaj ab tak", en: "Today so far", current: true, day: today, from: today, to: today };
+      return { start: istDayStart(today), end: nowEnd, hi: "आज अब तक", en: "Today so far", current: true, day: today };
   }
 }
 
 /** The period just before, cut to the same elapsed time when the current one is still running. */
-function previousRange(period: Period | null, date: string | null, now: Date): Omit<Range, "from" | "to"> {
+function previousRange(period: Period | null, date: string | null, now: Date): Range {
   const r = periodRange(period, date, now);
   const today = istDate(now);
   const elapsed = now.getTime() - r.start.getTime();
   switch (period ?? "today") {
     case "today": {
       const s = istDayStart(addDays(today, -1));
-      return { start: s, end: new Date(s.getTime() + elapsed), hi: "kal isi samay tak", en: "by this time yesterday", current: false };
+      return { start: s, end: new Date(s.getTime() + elapsed), hi: "कल इसी समय तक", en: "by this time yesterday", current: false };
     }
     case "this_week": {
       const s = istDayStart(addDays(weekStart(today), -7));
-      return { start: s, end: new Date(s.getTime() + elapsed), hi: "pichhle hafte isi din tak", en: "by the same day last week", current: false };
+      return { start: s, end: new Date(s.getTime() + elapsed), hi: "पिछले हफ़्ते इसी दिन तक", en: "by the same day last week", current: false };
     }
     case "this_month": {
       const s = istDayStart(prevMonthStart(today));
-      return { start: s, end: new Date(Math.min(s.getTime() + elapsed, istDayStart(monthStart(today)).getTime())), hi: "pichhle mahine isi tareekh tak", en: "by the same date last month", current: false };
+      return { start: s, end: new Date(Math.min(s.getTime() + elapsed, istDayStart(monthStart(today)).getTime())), hi: "पिछले महीने इसी तारीख़ तक", en: "by the same date last month", current: false };
     }
     case "last_week": {
       const ws = addDays(weekStart(today), -7);
-      return { start: istDayStart(addDays(ws, -7)), end: istDayStart(ws), hi: "usse pichhle hafte", en: "the week before", current: false };
+      return { start: istDayStart(addDays(ws, -7)), end: istDayStart(ws), hi: "उससे पिछले हफ़्ते", en: "the week before", current: false };
     }
     case "last_month": {
       const lm = prevMonthStart(today);
-      return { start: istDayStart(prevMonthStart(lm)), end: istDayStart(lm), hi: "usse pichhle mahine", en: "the month before", current: false };
+      return { start: istDayStart(prevMonthStart(lm)), end: istDayStart(lm), hi: "उससे पिछले महीने", en: "the month before", current: false };
     }
     default: {
       const d = addDays(r.day ?? today, -1);
-      return { start: istDayStart(d), end: istDayStart(addDays(d, 1)), hi: "usse pichhle din", en: "the day before", current: false };
+      return { start: istDayStart(d), end: istDayStart(addDays(d, 1)), hi: "उससे पिछले दिन", en: "the day before", current: false };
     }
   }
 }
@@ -136,8 +135,8 @@ function previousRange(period: Period | null, date: string | null, now: Date): O
 function changeText(lang: Lang, now: number, before: number) {
   if (before <= 0) return "";
   const pct = Math.round(((now - before) / before) * 100);
-  if (pct === 0) return pick(lang, "lagbhag utni hi", "about the same");
-  return pick(lang, `${Math.abs(pct)}% ${pct > 0 ? "zyada" : "kam"}`, `${Math.abs(pct)}% ${pct > 0 ? "more" : "less"}`);
+  if (pct === 0) return pick(lang, "लगभग उतनी ही", "about the same");
+  return pick(lang, `${Math.abs(pct)}% ${pct > 0 ? "ज़्यादा" : "कम"}`, `${Math.abs(pct)}% ${pct > 0 ? "more" : "less"}`);
 }
 
 // --- Handlers -----------------------------------------------------------------------------------
@@ -145,34 +144,33 @@ function changeText(lang: Lang, now: number, before: number) {
 async function salesSummary(intent: Intent, now: Date): Promise<AssistantReply> {
   const lang = intent.language;
   const r = periodRange(intent.period, intent.date, now);
-  const [s, books] = await Promise.all([getPeriodSummary(r.start, r.end), getPeriodBooks(r.from, r.to, now)]);
-  const net = books.pnl.netProfitPaise;
-  const link = r.day ? { label: pick(lang, "Report kholiye", "Open report"), href: `/sales?day=${r.day}` } : { label: pick(lang, "Report kholiye", "Open report"), href: "/sales" };
+  const s = await getPeriodSummary(r.start, r.end);
+  const link = r.day ? { label: pick(lang, "रिपोर्ट खोलिए", "Open report"), href: `/sales?day=${r.day}` } : { label: pick(lang, "रिपोर्ट खोलिए", "Open report"), href: "/sales" };
   if (s.bills === 0) {
-    return { reply: pick(lang, `${r.hi} koi sale nahi hui.`, `${r.en}: no sales yet.`), card: { title: pick(lang, "Sale", "Sales"), rows: [{ label: pick(lang, "Sale", "Sales"), value: rs(0) }], link } };
+    return { reply: pick(lang, `${r.hi} कोई बिक्री नहीं हुई।`, `${r.en}: no sales yet.`), card: { title: pick(lang, "बिक्री", "Sales"), rows: [{ label: pick(lang, "बिक्री", "Sales"), value: rs(0) }], link } };
   }
   let compare = "";
   if ((intent.period ?? "today") === "today") {
     const p = previousRange("today", null, now);
     const prev = await getPeriodSummary(p.start, p.end);
-    if (prev.salesPaise > 0) compare = pick(lang, ` Kal isi samay tak ${rs(prev.salesPaise)} thi, yaani ${changeText(lang, s.salesPaise, prev.salesPaise)}.`, ` By this time yesterday it was ${rs(prev.salesPaise)}, so ${changeText(lang, s.salesPaise, prev.salesPaise)}.`);
+    if (prev.salesPaise > 0) compare = pick(lang, ` कल इसी समय तक ${rs(prev.salesPaise)} थी, यानी ${changeText(lang, s.salesPaise, prev.salesPaise)}।`, ` By this time yesterday it was ${rs(prev.salesPaise)}, so ${changeText(lang, s.salesPaise, prev.salesPaise)}.`);
   }
   const reply = pick(
     lang,
-    `${r.hi} ${rs(s.salesPaise)} ki sale hui, ${count(s.bills)} bill. Cash ${rs(s.cashPaise)}, UPI ${rs(s.upiPaise)} aur udhaar ${rs(s.udharGivenPaise)}. ${profitWords(lang, net)}${compare}`,
-    `${r.en}: ${rs(s.salesPaise)} in sales from ${count(s.bills)} bills. Cash ${rs(s.cashPaise)}, UPI ${rs(s.upiPaise)} and udhaar ${rs(s.udharGivenPaise)}. ${profitWords(lang, net)}${compare}`,
+    `${r.hi} ${rs(s.salesPaise)} की बिक्री हुई, ${count(s.bills)} बिल। नकद ${rs(s.cashPaise)}, UPI ${rs(s.upiPaise)} और उधार ${rs(s.udharGivenPaise)}। अनुमानित मुनाफ़ा ${rs(s.grossProfitPaise)}।${compare}`,
+    `${r.en}: ${rs(s.salesPaise)} in sales from ${count(s.bills)} bills. Cash ${rs(s.cashPaise)}, UPI ${rs(s.upiPaise)} and credit ${rs(s.udharGivenPaise)}. Estimated profit ${rs(s.grossProfitPaise)}.${compare}`,
   );
   return {
     reply,
     card: {
-      title: pick(lang, `${r.hi.replace(" ab tak", "")} ki sale`, `${r.en.replace(" so far", "")}: sales`),
+      title: pick(lang, `${r.hi.replace(" अब तक", "")} की बिक्री`, `${r.en.replace(" so far", "")}: sales`),
       rows: [
-        { label: pick(lang, "Kul sale", "Total sales"), value: rs(s.salesPaise) },
-        { label: pick(lang, "Bill", "Bills"), value: count(s.bills) },
-        { label: "Cash", value: rs(s.cashPaise) },
+        { label: pick(lang, "कुल बिक्री", "Total sales"), value: rs(s.salesPaise) },
+        { label: pick(lang, "बिल", "Bills"), value: count(s.bills) },
+        { label: pick(lang, "नकद", "Cash"), value: rs(s.cashPaise) },
         { label: "UPI", value: rs(s.upiPaise) },
-        { label: pick(lang, "Udhaar diya", "Udhaar given"), value: rs(s.udharGivenPaise), tone: "amber" },
-        { label: pick(lang, "Shuddh munafa", "Net profit"), value: rs(net), tone: net >= 0 ? "green" : "red" },
+        { label: pick(lang, "उधार दिया", "Credit given"), value: rs(s.udharGivenPaise), tone: "amber" },
+        { label: pick(lang, "अनुमानित मुनाफ़ा", "Est. profit"), value: rs(s.grossProfitPaise), tone: "green" },
       ],
       link,
     },
@@ -193,19 +191,19 @@ async function comparePeriods(intent: Intent, now: Date): Promise<AssistantReply
   const diff = changeText(lang, sa.salesPaise, sb.salesPaise);
   const reply = pick(
     lang,
-    `${a.hi} ${rs(sa.salesPaise)} ki sale hui, aur ${bLabel} ${rs(sb.salesPaise)}${diff ? `, yaani ${diff}` : ""}.`,
+    `${a.hi} ${rs(sa.salesPaise)} की बिक्री हुई, और ${bLabel} ${rs(sb.salesPaise)}${diff ? `, यानी ${diff}` : ""}।`,
     `${a.en}: ${rs(sa.salesPaise)} in sales, compared with ${rs(sb.salesPaise)} ${bLabel}${diff ? ` (${diff})` : ""}.`,
   );
   return {
     reply,
     card: {
-      title: pick(lang, "Tulna", "Comparison"),
+      title: pick(lang, "तुलना", "Comparison"),
       rows: [
         { label: lang === "english" ? a.en : a.hi, value: rs(sa.salesPaise) },
         { label: lang === "english" ? b.en : b.hi, value: rs(sb.salesPaise) },
-        ...(diff ? [{ label: pick(lang, "Badlaav", "Change"), value: diff, tone: sa.salesPaise >= sb.salesPaise ? ("green" as const) : ("amber" as const) }] : []),
+        ...(diff ? [{ label: pick(lang, "बदलाव", "Change"), value: diff, tone: sa.salesPaise >= sb.salesPaise ? ("green" as const) : ("amber" as const) }] : []),
       ],
-      link: { label: pick(lang, "Report kholiye", "Open report"), href: "/sales" },
+      link: { label: pick(lang, "रिपोर्ट खोलिए", "Open report"), href: "/sales" },
     },
   };
 }
@@ -213,10 +211,10 @@ async function comparePeriods(intent: Intent, now: Date): Promise<AssistantReply
 function stockLine(lang: Lang, item: InventoryItem) {
   const p = { ...item, name: spoken(item.name) };
   const left = qty(lang, p.quantity, p.unit);
-  if (p.quantity <= 0) return pick(lang, `${p.name} khatam ho gaya hai.`, `${p.name} is out of stock.`);
+  if (p.quantity <= 0) return pick(lang, `${p.name} ख़त्म हो गया है।`, `${p.name} is out of stock.`);
   if (p.quantity < p.minStock)
-    return pick(lang, `${p.name}: sirf ${left} bacha hai. Yeh kam hai, aap aam taur par kam se kam ${qty(lang, p.minStock, p.unit)} rakhte hain.`, `${p.name}: only ${left} left. That's low; you usually keep at least ${qty(lang, p.minStock, p.unit)}.`);
-  return pick(lang, `${p.name}: ${left} bacha hai.`, `${p.name}: ${left} in stock.`);
+    return pick(lang, `${p.name}: सिर्फ़ ${left} बचा है। यह कम है, आप आम तौर पर कम से कम ${qty(lang, p.minStock, p.unit)} रखते हैं।`, `${p.name}: only ${left} left. That's low; you usually keep at least ${qty(lang, p.minStock, p.unit)}.`);
+  return pick(lang, `${p.name}: ${left} बचा है।`, `${p.name}: ${left} in stock.`);
 }
 
 async function checkStock(intent: Intent, catalog: Catalog): Promise<AssistantReply> {
@@ -233,7 +231,7 @@ async function checkStock(intent: Intent, catalog: Catalog): Promise<AssistantRe
     else if (m.status === "ambiguous") shown.push(...m.options.map((o) => byId.get(o.id)!)); // reads: just show all the matches
     else {
       lines.push(notFound(lang, spoken, "product", m.suggestions));
-      options.push(...m.suggestions.map((s) => ({ label: s.name, say: pick(lang, `${s.name} kitna bacha hai?`, `How much ${s.name} is left?`) })));
+      options.push(...m.suggestions.map((s) => ({ label: s.name, say: pick(lang, `${s.name} कितना बचा है?`, `How much ${s.name} is left?`) })));
     }
   }
   const unique = Array.from(new Map(shown.filter(Boolean).map((p) => [p.id, p])).values());
@@ -242,9 +240,9 @@ async function checkStock(intent: Intent, catalog: Catalog): Promise<AssistantRe
     reply: lines.join(" "),
     card: unique.length
       ? {
-          title: pick(lang, "Stock", "Stock"),
+          title: pick(lang, "स्टॉक", "Stock"),
           rows: unique.map((p) => ({ label: p.name, value: qty(lang, p.quantity, p.unit), tone: p.quantity <= p.minStock / 3 ? "red" : p.quantity < p.minStock ? "amber" : "green" })),
-          link: { label: pick(lang, "Stock kholiye", "Open stock"), href: "/inventory" },
+          link: { label: pick(lang, "स्टॉक खोलिए", "Open stock"), href: "/inventory" },
         }
       : undefined,
     options: options.length ? options : undefined,
@@ -254,21 +252,21 @@ async function checkStock(intent: Intent, catalog: Catalog): Promise<AssistantRe
 async function lowStock(intent: Intent): Promise<AssistantReply> {
   const lang = intent.language;
   const low = await getLowStock(20);
-  if (!low.length) return { reply: pick(lang, "Sab kuch stock mein hai. Abhi kuch kam nahi hai.", "Everything is well stocked. Nothing is low right now.") };
+  if (!low.length) return { reply: pick(lang, "सब कुछ स्टॉक में है। अभी कुछ भी कम नहीं है।", "Everything is well stocked. Nothing is low right now.") };
   const top = low.slice(0, 5).map((p) => `${spoken(p.name)} (${qty(lang, p.quantity, p.unit)})`);
   const extra = low.length - top.length;
   const list = (and: string) => (top.length > 1 ? `${top.slice(0, -1).join(", ")} ${and} ${top[top.length - 1]}` : top[0]);
-  const more = extra > 0 ? pick(lang, ` Iske alaava ${extra} aur ${extra === 1 ? "cheez" : "cheezein"}.`, ` Plus ${extra} more.`) : "";
+  const more = extra > 0 ? pick(lang, ` इसके अलावा ${extra} और ${extra === 1 ? "चीज़" : "चीज़ें"}।`, ` Plus ${extra} more.`) : "";
   return {
     reply: pick(
       lang,
-      `${low.length} ${low.length === 1 ? "cheez kam hai" : "cheezein kam hain"}: ${list("aur")}.${more} Inhe jaldi mangwa lijiye.`,
+      `${low.length} ${low.length === 1 ? "चीज़ कम है" : "चीज़ें कम हैं"}: ${list("और")}।${more} इन्हें जल्दी मँगवा लीजिए।`,
       `${low.length} ${low.length === 1 ? "item is" : "items are"} low: ${list("and")}.${more} Order them soon.`,
     ),
     card: {
-      title: pick(lang, "Kam stock", "Low stock"),
+      title: pick(lang, "कम स्टॉक", "Low stock"),
       rows: low.slice(0, 8).map((p) => ({ label: p.name, value: qty(lang, p.quantity, p.unit), tone: p.quantity <= p.minStock / 3 ? "red" : "amber" })),
-      link: { label: pick(lang, "Sab dekhiye", "See all"), href: "/inventory?filter=low" },
+      link: { label: pick(lang, "सब देखिए", "See all"), href: "/inventory?filter=low" },
     },
   };
 }
@@ -276,19 +274,19 @@ async function lowStock(intent: Intent): Promise<AssistantReply> {
 function notFound(lang: Lang, spoken: string, kind: "product" | "customer", suggestions: CatalogEntry[]) {
   const guess = suggestions[0]?.name;
   if (kind === "customer")
-    return pick(lang, `"${spoken}" naam ka koi customer nahi mila.${guess ? ` Kya aapka matlab ${guess} tha?` : ""}`, `I couldn't find a customer called "${spoken}".${guess ? ` Did you mean ${guess}?` : ""}`);
-  return pick(lang, `"${spoken}" naam ka koi saamaan nahi mila.${guess ? ` Kya aapka matlab ${guess} tha?` : ""}`, `I couldn't find "${spoken}" in your stock.${guess ? ` Did you mean ${guess}?` : ""}`);
+    return pick(lang, `"${spoken}" नाम का कोई ग्राहक नहीं मिला।${guess ? ` क्या आपका मतलब ${guess} था?` : ""}`, `I couldn't find a customer called "${spoken}".${guess ? ` Did you mean ${guess}?` : ""}`);
+  return pick(lang, `"${spoken}" नाम का कोई सामान नहीं मिला।${guess ? ` क्या आपका मतलब ${guess} था?` : ""}`, `I couldn't find "${spoken}" in your stock.${guess ? ` Did you mean ${guess}?` : ""}`);
 }
 
 async function checkBalance(intent: Intent, catalog: Catalog): Promise<AssistantReply> {
   const lang = intent.language;
   if (!intent.customer) return pendingUdhar(intent);
   const m = resolve(intent.customer, catalog.customers);
-  const ask = (name: string) => pick(lang, `${name} ka kitna udhaar hai?`, `How much does ${name} owe?`);
+  const ask = (name: string) => pick(lang, `${name} का कितना उधार है?`, `How much does ${name} owe?`);
   if (m.status === "ambiguous") {
     const names = m.options.map((o) => o.name);
     return {
-      reply: pick(lang, `${names.length} ${intent.customer} hain: ${names.join(" aur ")}. Kaun se?`, `There are ${names.length} customers called ${intent.customer}: ${names.join(" and ")}. Which one?`),
+      reply: pick(lang, `${names.length} ${intent.customer} हैं: ${names.join(" और ")}। कौन सा?`, `There are ${names.length} customers called ${intent.customer}: ${names.join(" and ")}. Which one?`),
       options: m.options.map((o) => ({ label: o.name, say: ask(o.name) })),
     };
   }
@@ -299,23 +297,23 @@ async function checkBalance(intent: Intent, catalog: Catalog): Promise<Assistant
   const { customer, balancePaise, ledger } = data;
   const lastPaid = [...ledger].reverse().find((l) => l.creditPaise > 0);
   const lastPaidText = lastPaid
-    ? pick(lang, ` Aakhri payment ${formatShortDate(lastPaid.at)} ko ${rs(lastPaid.creditPaise)} ki thi.`, ` Last payment was ${rs(lastPaid.creditPaise)} on ${formatShortDate(lastPaid.at)}.`)
+    ? pick(lang, ` आख़िरी भुगतान ${formatShortDate(lastPaid.at)} को ${rs(lastPaid.creditPaise)} का था।`, ` Last payment was ${rs(lastPaid.creditPaise)} on ${formatShortDate(lastPaid.at)}.`)
     : "";
   const reply =
     balancePaise > 0
-      ? pick(lang, `${customer.name} ka ${rs(balancePaise)} udhaar baaki hai.${lastPaidText}`, `${customer.name} owes ${rs(balancePaise)}.${lastPaidText}`)
+      ? pick(lang, `${customer.name} का ${rs(balancePaise)} उधार बाकी है।${lastPaidText}`, `${customer.name} owes ${rs(balancePaise)}.${lastPaidText}`)
       : balancePaise < 0
-        ? pick(lang, `${customer.name} ka koi udhaar nahi hai, balki ${rs(-balancePaise)} advance jama hai.`, `${customer.name} owes nothing and has ${rs(-balancePaise)} paid in advance.`)
-        : pick(lang, `${customer.name} ka koi udhaar baaki nahi hai.`, `${customer.name} has no udhaar pending.`);
+        ? pick(lang, `${customer.name} का कोई उधार नहीं है, बल्कि ${rs(-balancePaise)} अग्रिम जमा है।`, `${customer.name} owes nothing and has ${rs(-balancePaise)} paid in advance.`)
+        : pick(lang, `${customer.name} का कोई उधार बाकी नहीं है।`, `${customer.name} has no credit pending.`);
   return {
     reply,
     card: {
       title: customer.name,
       rows: [
-        { label: pick(lang, "Udhaar baaki", "Udhaar due"), value: rs(Math.max(balancePaise, 0)), tone: balancePaise > 0 ? "amber" : "green" },
-        ...(lastPaid ? [{ label: pick(lang, "Aakhri payment", "Last payment"), value: `${rs(lastPaid.creditPaise)}, ${formatDate(lastPaid.at)}` }] : []),
+        { label: pick(lang, "बाकी उधार", "Credit due"), value: rs(Math.max(balancePaise, 0)), tone: balancePaise > 0 ? "amber" : "green" },
+        ...(lastPaid ? [{ label: pick(lang, "आख़िरी भुगतान", "Last payment"), value: `${rs(lastPaid.creditPaise)}, ${formatDate(lastPaid.at)}` }] : []),
       ],
-      link: { label: pick(lang, "Khata kholiye", "Open khata"), href: `/customers/${customer.id}` },
+      link: { label: pick(lang, "खाता खोलिए", "Open ledger"), href: `/customers/${customer.id}` },
     },
   };
 }
@@ -323,16 +321,16 @@ async function checkBalance(intent: Intent, catalog: Catalog): Promise<Assistant
 async function pendingUdhar(intent: Intent): Promise<AssistantReply> {
   const lang = intent.language;
   const customers = (await getCustomers()).filter((c) => c.balancePaise > 0);
-  if (!customers.length) return { reply: pick(lang, "Kisi ka udhaar baaki nahi hai.", "Nobody owes you anything right now.") };
+  if (!customers.length) return { reply: pick(lang, "किसी का उधार बाकी नहीं है।", "Nobody owes you anything right now.") };
   const total = customers.reduce((s, c) => s + c.balancePaise, 0);
   const top = customers.slice(0, 3).map((c) => `${c.name} ${rs(c.balancePaise)}`);
   const overdue = (c: (typeof customers)[number]) => Date.now() - (c.lastPayment ? Date.parse(c.lastPayment) : 0) > 30 * 86_400_000;
   return {
-    reply: pick(lang, `Kul ${rs(total)} udhaar baaki hai, ${customers.length} logon se. Sabse zyada: ${top.join(", ")}.`, `${rs(total)} of udhaar is pending from ${customers.length} customers. The biggest: ${top.join(", ")}.`),
+    reply: pick(lang, `कुल ${rs(total)} उधार बाकी है, ${customers.length} लोगों से। सबसे ज़्यादा: ${top.join(", ")}।`, `${rs(total)} in credit is pending from ${customers.length} customers. The biggest: ${top.join(", ")}.`),
     card: {
-      title: pick(lang, "Baaki udhaar", "Pending udhaar"),
+      title: pick(lang, "बाकी उधार", "Pending credit"),
       rows: customers.slice(0, 6).map((c) => ({ label: c.name, value: rs(c.balancePaise), tone: overdue(c) ? "red" : "amber" })),
-      link: { label: pick(lang, "Sab dekhiye", "See all"), href: "/customers" },
+      link: { label: pick(lang, "सब देखिए", "See all"), href: "/customers" },
     },
   };
 }
@@ -340,348 +338,197 @@ async function pendingUdhar(intent: Intent): Promise<AssistantReply> {
 async function businessSummary(intent: Intent, now: Date): Promise<AssistantReply> {
   const lang = intent.language;
   const r = periodRange("this_month", null, now);
-  const y = periodRange("yesterday", null, now);
-  const [today, month, udhar, low, books, cash] = await Promise.all([getTodayOverview(now), getPeriodSummary(r.start, r.end), getUdharSummary(), getLowStock(100), getPeriodBooks(y.from, y.to, now), getCashPosition(now, 7)]);
-  const net = books.pnl.netProfitPaise;
+  const [today, month, udhar, low] = await Promise.all([getTodayOverview(now), getPeriodSummary(r.start, r.end), getUdharSummary(), getLowStock(100)]);
   return {
     reply: pick(
       lang,
-      `Aaj ab tak ${rs(today.salesPaise)} ki sale hui, ${count(today.bills)} bill. Kal ${net >= 0 ? `shuddh munafa ${rs(net)} tha` : `${rs(-net)} ka nuksaan hua`}. Galle aur bank mein kul ${rs(cash.availablePaise)} hai, aur agle 7 din mein ${rs(cash.duePaise)} dena hai. ${rs(udhar.totalPaise)} udhaar baaki hai ${udhar.customers} logon se, aur ${low.length} cheezein kam hain.`,
-      `Today so far: ${rs(today.salesPaise)} from ${count(today.bills)} bills. Yesterday's ${net >= 0 ? `net profit was ${rs(net)}` : `loss was ${rs(-net)}`}. You have ${rs(cash.availablePaise)} in the drawer and bank, with ${rs(cash.duePaise)} due in the next 7 days. ${rs(udhar.totalPaise)} of udhaar is pending from ${udhar.customers} customers, and ${low.length} items are low.`,
+      `आज अब तक ${rs(today.salesPaise)} की बिक्री हुई, ${count(today.bills)} बिल। इस महीने अब तक ${rs(month.salesPaise)}। ${udhar.customers} लोगों से ${rs(udhar.totalPaise)} उधार बाकी है, और ${low.length} चीज़ें कम हैं।`,
+      `Today so far: ${rs(today.salesPaise)} from ${count(today.bills)} bills. This month so far: ${rs(month.salesPaise)}. ${rs(udhar.totalPaise)} in credit is pending from ${udhar.customers} customers, and ${low.length} items are low.`,
     ),
     card: {
-      title: pick(lang, "Dukaan ka haal", "Shop at a glance"),
+      title: pick(lang, "दुकान का हाल", "Shop at a glance"),
       rows: [
-        { label: pick(lang, "Aaj ki sale", "Today's sales"), value: rs(today.salesPaise) },
-        { label: pick(lang, "Is mahine ki sale", "This month's sales"), value: rs(month.salesPaise) },
-        { label: pick(lang, "Kal ka shuddh munafa", "Yesterday's net profit"), value: rs(net), tone: net >= 0 ? "green" : "red" },
-        { label: pick(lang, "Kul paisa (galla + bank)", "Cash (drawer + bank)"), value: rs(cash.availablePaise) },
-        { label: pick(lang, "Baaki udhaar", "Udhaar pending"), value: rs(udhar.totalPaise), tone: "amber" },
-        { label: pick(lang, "Kam stock", "Low stock"), value: String(low.length), tone: low.length ? "red" : "green" },
+        { label: pick(lang, "आज की बिक्री", "Today's sales"), value: rs(today.salesPaise) },
+        { label: pick(lang, "इस महीने", "This month"), value: rs(month.salesPaise) },
+        { label: pick(lang, "बाकी उधार", "Credit pending"), value: rs(udhar.totalPaise), tone: "amber" },
+        { label: pick(lang, "कम स्टॉक", "Low stock"), value: String(low.length), tone: low.length ? "red" : "green" },
       ],
-      link: { label: pick(lang, "Home kholiye", "Open Home"), href: "/" },
+      link: { label: pick(lang, "होम खोलिए", "Open Home"), href: "/" },
     },
   };
 }
 
-// --- Money and forecasts (all numbers from the engines) ---------------------------------------
+// --- Decisions from the decision engine ------------------------------------------------------------
+// Every rupee below comes from the engine's response, formatted by a template; the LLM never writes numbers.
 
-function profitWords(lang: Lang, netPaise: number) {
-  return netPaise >= 0
-    ? pick(lang, `Saare kharche nikaalkar munafa ${rs(netPaise)}.`, `Profit after all costs: ${rs(netPaise)}.`)
-    : pick(lang, `Saare kharche nikaalkar ${rs(-netPaise)} ka nuksaan.`, `A loss of ${rs(-netPaise)} after all costs.`);
-}
+const offline = (lang: Lang, error = ""): AssistantReply => ({
+  // A new shop has no history to forecast from; that is not the engine being down.
+  reply: /not enough sales/i.test(error)
+    ? pick(lang, "पक्का अनुमान देने के लिए कम से कम 7 दिन की बिक्री चाहिए। बिल दर्ज करते रहिए। तब तक मैं आपके हिसाब से जवाब देता हूँ।", "I need at least 7 days of recorded sales before I can forecast. Keep recording bills. Meanwhile I'll answer from what is in your books.")
+    : pick(lang, "अभी निर्णय इंजन बंद है, इसलिए अनुमान नहीं बता पाऊँगा। बाकी हिसाब (बिक्री, स्टॉक, उधार) पूछ सकते हैं।", "The decision engine is offline right now, so I can't give forecasts. I can still answer questions about sales, stock and customer credit."),
+  options: examples(lang),
+  fallback: "engine",
+});
 
-/** A coming day said simply: "aaj", "kal", or "5 Dec". */
-function when(lang: Lang, day: string, today: string) {
-  if (day <= today) return pick(lang, "aaj", "today");
-  if (day === addDays(today, 1)) return pick(lang, "kal", "tomorrow");
-  return formatShortDate(at(day));
-}
-
-/** "Cheeni, Atta aur Tel" / "Cheeni, Atta and Tel". */
-function listOf(lang: Lang, parts: string[]) {
-  if (parts.length < 2) return parts[0] ?? "";
-  return `${parts.slice(0, -1).join(", ")} ${pick(lang, "aur", "and")} ${parts[parts.length - 1]}`;
-}
-
-/** "1 cheez" / "3 cheezein", "1 item" / "3 items". */
-const things = (lang: Lang, n: number) => pick(lang, `${count(n)} ${n === 1 ? "cheez" : "cheezein"}`, `${count(n)} ${n === 1 ? "item" : "items"}`);
-
-/** A spoken list that may be cut short: "A, B aur C" or "A, B, C aur 3 doosri cheezein". */
-function shortList(lang: Lang, parts: string[], total: number) {
-  if (total <= parts.length) return listOf(lang, parts);
-  const rest = total - parts.length;
-  return `${parts.join(", ")} ${pick(lang, `aur ${count(rest)} ${rest === 1 ? "doosri cheez" : "doosri cheezein"}`, `and ${things(lang, rest).replace(/items?$/, rest === 1 ? "other item" : "other items")}`)}`;
-}
-
-/** How much to buy, in the supplier's packs when it comes in packs: "2 bag (50 kilo)". */
-function packs(lang: Lang, l: { packs: number; packSize: number; qty: number; unit: string }) {
-  if (l.packSize <= 1) return qty(lang, l.qty, l.unit);
-  return `${count(l.packs)} ${lang === "english" && l.packs !== 1 ? "packs" : "pack"} (${qty(lang, l.qty, l.unit)})`;
-}
-
-async function profitSummary(intent: Intent, now: Date): Promise<AssistantReply> {
-  const lang = intent.language;
-  const r = periodRange(intent.period, intent.date, now);
-  const books = await getPeriodBooks(r.from, r.to, now);
-  const p = books.pnl;
-  const link = { label: pick(lang, "Munafa dekhiye", "Open profit"), href: "/profit" };
-  if (books.bills === 0) return { reply: pick(lang, `${r.hi} koi sale nahi hui, isliye munafa abhi kuch nahi.`, `${r.en}: no sales, so no profit yet.`), card: undefined, options: undefined };
-  const roughly = p.grossEstimated ? pick(lang, " (kuch cheezon ki laagat andaazan hai)", " (some costs are estimated)") : "";
-  const others = p.variableExpensesPaise > 0 ? pick(lang, ` aur doosre kharche ${rs(p.variableExpensesPaise)}`, ` and other expenses of ${rs(p.variableExpensesPaise)}`) : "";
-  const reply = pick(
-    lang,
-    `${r.hi} ${rs(p.revenuePaise)} ki sale hui. Saamaan ki laagat nikaalkar ${rs(p.grossProfitPaise)} bache${roughly}. Kiraya, salary aur bijli par diya ${rs(p.fixedAllocationPaise)}${others} ghatakar, ${p.netProfitPaise >= 0 ? `shuddh munafa ${rs(p.netProfitPaise)}` : `${rs(-p.netProfitPaise)} ka nuksaan`}.`,
-    `${r.en}: sales of ${rs(p.revenuePaise)}. After the cost of goods, ${rs(p.grossProfitPaise)} is left${roughly}. Taking off ${rs(p.fixedAllocationPaise)} paid on rent, salary and electricity${others}, ${p.netProfitPaise >= 0 ? `the net profit is ${rs(p.netProfitPaise)}` : `that is a loss of ${rs(-p.netProfitPaise)}`}.`,
-  );
-  // Costs already paid today count even while the day is still running.
-  const running = r.current && (intent.period ?? "today") === "today" && p.netProfitPaise < 0
-    ? pick(lang, ` Din abhi baaki hai: kharche poore karne ke liye ${rs(-p.netProfitPaise)} aur munafa chahiye.`, ` The day isn't over: ${rs(-p.netProfitPaise)} more profit covers today's costs.`)
-    : "";
+async function briefingAnswer(intent: Intent): Promise<AssistantReply> {
+  const lang = intent.language, r = await attempt(getBriefing(lang === "hinglish" ? "hi" : "en"));
+  if (!r.ok) return offline(lang, r.error);
+  const { score, actions } = r.data, top = actions.slice(0, 3);
   return {
-    reply: reply + running,
+    reply: pick(lang, `सर्वाइवल स्कोर ${score.score}/100। आज के सबसे ज़रूरी काम: ${top.map((a) => a.title).join("; ")}।`, `Survival score ${score.score}/100. Most important today: ${top.map((a) => a.title).join("; ")}.`),
+    card: { title: pick(lang, "आज क्या करना है", "Today's briefing"), rows: top.map((a) => ({ label: a.title, value: inr(a.impact), tone: a.priority === "high" ? "red" : a.priority === "medium" ? "amber" : "green" })), link: { label: pick(lang, "होम खोलिए", "Open Home"), href: "/" } },
+  };
+}
+
+async function cashForecastAnswer(intent: Intent): Promise<AssistantReply> {
+  const lang = intent.language, r = await attempt(getForecast());
+  if (!r.ok) return offline(lang, r.error);
+  const { cash: c, score } = r.data;
+  const crunch = c.crunch_day;
+  return {
+    reply: crunch
+      ? pick(lang, `हाँ, दिन ${crunch} के आसपास पैसा कम पड़ सकता है। आज ${inr(c.now)} है, 30 दिन में आम तौर पर ${inr(c.p50[29])}, बुरी हालत में ${inr(c.p10[29])}।`, `Yes, cash may run short around day ${crunch}. Today ${inr(c.now)}; in 30 days likely ${inr(c.p50[29])}, bad case ${inr(c.p10[29])}.`)
+      : pick(lang, `पैसा ठीक रहेगा। आज ${inr(c.now)}, 30 दिन में आम तौर पर ${inr(c.p50[29])}, बुरी हालत में ${inr(c.p10[29])}।`, `Cash looks fine. Today ${inr(c.now)}; in 30 days likely ${inr(c.p50[29])}, bad case ${inr(c.p10[29])}.`),
     card: {
-      title: pick(lang, `${r.hi.replace(" ab tak", "")} ka munafa`, `${r.en.replace(" so far", "")}: profit`),
+      title: pick(lang, "पैसा, अगले 30 दिन", "Cash, next 30 days"),
       rows: [
-        { label: pick(lang, "Sale", "Sales"), value: rs(p.revenuePaise) },
-        { label: pick(lang, "Saamaan ki laagat", "Cost of goods"), value: rs(p.cogsPaise) },
-        { label: pick(lang, "Kul munafa", "Gross profit"), value: `${rs(p.grossProfitPaise)} (${Math.round(p.marginPct)}%)` },
-        { label: pick(lang, "Kiraya, salary, bijli", "Rent, salary, power"), value: rs(p.fixedAllocationPaise) },
-        ...(p.variableExpensesPaise > 0 ? [{ label: pick(lang, "Doosre kharche", "Other expenses"), value: rs(p.variableExpensesPaise) }] : []),
-        { label: pick(lang, "Shuddh munafa", "Net profit"), value: rs(p.netProfitPaise), tone: p.netProfitPaise >= 0 ? ("green" as const) : ("red" as const) },
+        { label: pick(lang, "आज", "Today"), value: inr(c.now) },
+        { label: pick(lang, "7 दिन बाद (आम तौर पर)", "In 7 days (likely)"), value: inr(c.p50[6]) },
+        { label: pick(lang, "30 दिन बाद (बुरी हालत)", "In 30 days (bad case)"), value: inr(c.p10[29]), tone: c.p10[29] < 0 ? "red" : "green" },
+        { label: pick(lang, "सर्वाइवल स्कोर", "Survival score"), value: `${score.score}/100`, tone: score.score >= 70 ? "green" : score.score >= 40 ? "amber" : "red" },
       ],
-      link,
+      link: { label: pick(lang, "पूरा पूर्वानुमान", "Full forecast"), href: "/forecast" },
     },
   };
 }
 
-async function cashPosition(intent: Intent, now: Date): Promise<AssistantReply> {
-  const lang = intent.language;
-  const today = istDate(now);
-  const c = await getCashPosition(now, 7);
-  const big = [...c.dues].sort((a, b) => b.amountPaise - a.amountPaise)[0];
-  const dues = c.duePaise > 0
-    ? pick(lang, ` Agle 7 din mein ${rs(c.duePaise)} dena hai${big ? `, sabse bada ${big.title} ${rs(big.amountPaise)} (${when(lang, big.on, today)})` : ""}.`, ` ${rs(c.duePaise)} falls due in the next 7 days${big ? `, the biggest ${big.title} ${rs(big.amountPaise)} (${when(lang, big.on, today)})` : ""}.`)
-    : pick(lang, " Agle 7 din mein koi bada bill nahi hai.", " Nothing big falls due in the next 7 days.");
-  const owed = c.receivablePaise > 0 ? pick(lang, ` Customers se ${rs(c.receivablePaise)} udhaar lena baaki hai.`, ` Customers owe you ${rs(c.receivablePaise)}.`) : "";
+async function planAnswer(intent: Intent): Promise<AssistantReply> {
+  const lang = intent.language, r = await attempt(getPlan(intent.amount_rupees ?? undefined));
+  if (!r.ok) return offline(lang, r.error);
+  const p = r.data, top = p.items.slice(0, 5);
   return {
-    reply: pick(
-      lang,
-      `Abhi galle mein ${rs(c.cashPaise)} aur bank/UPI mein ${rs(c.bankPaise)} hai, kul ${rs(c.availablePaise)}.${dues}${owed}`,
-      `Right now there is ${rs(c.cashPaise)} in the drawer and ${rs(c.bankPaise)} in the bank/UPI, ${rs(c.availablePaise)} in all.${dues}${owed}`,
-    ),
+    reply: pick(lang, `${inr(p.budget)} में यह लीजिए: ${top.map((i) => `${spoken(i.name)} ${Math.round(i.qty * 10) / 10} ${unitHi(i.unit)}`).join(", ")}। ख़र्च ${inr(p.spend)}, अनुमानित कमाई ${inr(p.expected_profit)}।`, `With ${inr(p.budget)}, buy: ${top.map((i) => `${spoken(i.name)} ${Math.round(i.qty * 10) / 10} ${i.unit}`).join(", ")}. Spend ${inr(p.spend)}, expected profit ${inr(p.expected_profit)}.`),
     card: {
-      title: pick(lang, "Paisa abhi", "Money now"),
+      title: pick(lang, "क्या ख़रीदें", "What to buy"),
+      rows: [...top.map((i) => ({ label: spoken(i.name), value: inr(i.cost) })), { label: pick(lang, "कुल ख़र्च", "Total spend"), value: inr(p.spend), tone: "green" as const }, { label: pick(lang, "बजट के बाद नकद", "Cash after"), value: inr(p.cash_after) }],
+      link: { label: pick(lang, "पूरी सूची", "Full basket"), href: `/plan?budget=${Math.round(p.budget)}` },
+    },
+  };
+}
+
+async function whatIfAnswer(intent: Intent): Promise<AssistantReply> {
+  const lang = intent.language, amount = intent.amount_rupees;
+  if (!intent.scenario || !amount) return { reply: pick(lang, "कितने रुपये की बात है? जैसे: 'शर्मा कल 8000 माँग रहा है' या 'डिस्ट्रीब्यूटर 20000 पर 10% दे रहा है'।", "What amount is it? For example: 'Sharma wants 8000 tomorrow' or 'distributor offers 10% on 20000'."), options: examples(lang) };
+  let action: Scenario, href: string;
+  if (intent.scenario === "scheme") {
+    const sups = await getSupplierOptions(), sup = Math.max(0, sups.findIndex((s) => intent.supplier && s.name.toLowerCase().includes(intent.supplier.toLowerCase().split(" ")[0])));
+    action = { type: "scheme", sup, spend: amount, disc: (intent.percent ?? 10) / 100 }; href = `/simulate?s=scheme&sup=${sup}&spend=${amount}&disc=${intent.percent ?? 10}`;
+  } else if (intent.scenario === "supplier_demand") { action = { type: "supplier_demand", amount, day: 1, delay_days: 10 }; href = `/simulate?s=shock&amount=${amount}`; }
+  else { action = { type: "withdraw", amount }; href = `/simulate?s=withdraw&amount=${amount}`; }
+  const r = await attempt(runWhatIf(action));
+  if (!r.ok) return offline(lang, r.error);
+  const w = r.data, a = w.alternative, bad = w.verdict === "no-go" || w.verdict === "at-risk";
+  const head = bad ? pick(lang, intent.scenario === "supplier_demand" ? "पैसा कम पड़ सकता है।" : "ऐसा मत कीजिए।", intent.scenario === "supplier_demand" ? "Cash may run short." : "Don't do it as planned.") : pick(lang, "ठीक है, कर सकते हैं।", "That works.");
+  return {
+    reply: `${head} ${pick(lang, `पैसा ख़त्म होने का ख़तरा ${Math.round(w.before.p_cashout * 100)}% से ${Math.round(w.after.p_cashout * 100)}% हो जाएगा।`, `Chance of running out of cash goes from ${Math.round(w.before.p_cashout * 100)}% to ${Math.round(w.after.p_cashout * 100)}%.`)}${a && bad ? ` ${pick(lang, "बेहतर योजना", "Better plan")}: ${a.label.replace(/^Recovery plan: /, "")}.` : ""}`,
+    card: {
+      title: pick(lang, "सिमुलेशन (30 दिन)", "Simulation (30 days)"),
       rows: [
-        { label: pick(lang, "Galla (cash)", "Drawer (cash)"), value: rs(c.cashPaise) },
-        { label: "Bank / UPI", value: rs(c.bankPaise) },
-        { label: pick(lang, "Kul paisa", "Total"), value: rs(c.availablePaise), tone: "green" },
-        { label: pick(lang, "7 din mein dena", "Due in 7 days"), value: rs(c.duePaise), tone: c.duePaise > c.availablePaise ? "red" : "amber" },
-        { label: pick(lang, "Udhaar lena hai", "Udhaar to collect"), value: rs(c.receivablePaise) },
+        { label: pick(lang, "नकद ख़त्म होने का ख़तरा", "Cash-out risk"), value: `${Math.round(w.before.p_cashout * 100)}% → ${Math.round(w.after.p_cashout * 100)}%`, tone: bad ? "red" : "green" },
+        { label: pick(lang, "बुरी हालत में नकद", "Bad-case cash"), value: `${inr(w.before.p10_cash)} → ${inr(w.after.p10_cash)}` },
+        ...(a ? [{ label: pick(lang, "रिकवरी योजना के साथ ख़तरा", "Risk with recovery plan"), value: `${Math.round(a.metrics.p_cashout * 100)}%`, tone: "green" as const }] : []),
       ],
-      link: { label: pick(lang, "Paise ka andaaza", "Cash forecast"), href: "/forecast" },
-    },
-    options: [
-      { label: pick(lang, "Kitne ka maal le sakta hoon?", "How much stock can I buy?"), say: pick(lang, "Kitne ka maal le sakta hoon?", "How much stock can I buy?") },
-      { label: pick(lang, "Agle hafte paisa kam padega?", "Will cash run short?"), say: pick(lang, "Agle hafte paisa kam padega?", "Will cash run short next week?") },
-    ],
-  };
-}
-
-async function cashForecast(intent: Intent, now: Date): Promise<AssistantReply> {
-  const lang = intent.language;
-  const f = await getForecast(7, now);
-  const c = f.cash;
-  const today = f.today;
-  const late = f.lateCustomers.filter((x) => x.owedPaise > 0).slice(0, 2);
-  const collect = late.length
-    ? pick(lang, ` ${listOf(lang, late.map((x) => `${x.name} (${rs(x.owedPaise)})`))} se udhaar wasool kijiye.`, ` Collect udhaar from ${listOf(lang, late.map((x) => `${x.name} (${rs(x.owedPaise)})`))}.`)
-    : "";
-  let reply: string;
-  if (c.crunch) {
-    const why = c.crunch.events.slice(0, 2).map((e) => `${e.title} ${rs(e.amountPaise)}`);
-    reply = pick(
-      lang,
-      `Haan, dhyaan dijiye: ${when(lang, c.crunch.day, today)} raat tak paisa ${rs(c.crunch.paise)} reh jayega, jabki kam se kam ${rs(c.bufferPaise)} rakhna chahiye.${why.length ? ` Us din ${listOf(lang, why)} dena hai.` : ""}${collect} Tab tak gair-zaroori maal mat lijiye.`,
-      `Yes, careful: by ${when(lang, c.crunch.day, today)} night cash falls to ${rs(c.crunch.paise)}, below the ${rs(c.bufferPaise)} cushion.${why.length ? ` ${listOf(lang, why)} ${why.length > 1 ? "are" : "is"} due that day.` : ""}${collect} Hold off on non-essential stock until then.`,
-    );
-  } else if (c.pessimisticCrunch) {
-    reply = pick(
-      lang,
-      `Aam taur par theek rahega: sabse kam ${rs(c.lowest.paise)}, ${when(lang, c.lowest.day, today)}. Par agar sale kam rahi aur udhaar der se aaya, to ${when(lang, c.pessimisticCrunch.day, today)} ko ${rs(c.pessimisticCrunch.paise)} tak gir sakta hai.${collect}`,
-      `It should be fine: the lowest is ${rs(c.lowest.paise)}, ${when(lang, c.lowest.day, today)}. But if sales are slow and udhaar comes in late, it could drop to ${rs(c.pessimisticCrunch.paise)} on ${when(lang, c.pessimisticCrunch.day, today)}.${collect}`,
-    );
-  } else {
-    reply = pick(
-      lang,
-      `Nahi, agle 7 din paisa theek rahega. Sabse kam ${rs(c.lowest.paise)} hoga, ${when(lang, c.lowest.day, today)}, jo safety cushion ${rs(c.bufferPaise)} se upar hai.`,
-      `No, cash looks fine for the next 7 days. The lowest is ${rs(c.lowest.paise)}, ${when(lang, c.lowest.day, today)}, above the ${rs(c.bufferPaise)} cushion.`,
-    );
-  }
-  const tight = c.lowest.paise < c.bufferPaise;
-  return {
-    reply,
-    card: {
-      title: pick(lang, "Agle 7 din ka paisa", "Cash, next 7 days"),
-      rows: [
-        { label: pick(lang, "Abhi", "Now"), value: rs(c.startPaise) },
-        { label: pick(lang, `Sabse kam (${formatShortDate(at(c.lowest.day))})`, `Lowest (${formatShortDate(at(c.lowest.day))})`), value: rs(c.lowest.paise), tone: c.lowest.paise < 0 ? "red" : tight ? "amber" : "green" },
-        { label: pick(lang, "Safety cushion", "Safety cushion"), value: rs(c.bufferPaise) },
-        { label: pick(lang, "Bill aur kharche", "Bills and costs"), value: rs(c.totals.billsPaise) },
-      ],
-      link: { label: pick(lang, "Andaaza kholiye", "Open forecast"), href: "/forecast" },
+      link: { label: pick(lang, "पूरा सिमुलेशन", "Full simulation"), href },
     },
   };
 }
 
-async function forecastRevenue(intent: Intent, now: Date): Promise<AssistantReply> {
-  const lang = intent.language;
-  const today = istDate(now);
-  const period = intent.period ?? "this_week";
-  const monthEnd = addDays(`${addDays(monthStart(today), 32).slice(0, 7)}-01`, -1);
-  const days = period === "today" ? 1 : period === "this_month" ? Math.round((Date.parse(monthEnd) - Date.parse(today)) / 86_400_000) + 1 : 7;
-  const sofar = period === "today" ? periodRange("today", null, now) : period === "this_month" ? periodRange("this_month", null, now) : null;
-  const [f, done] = await Promise.all([getForecast(days, now), sofar ? getPeriodSummary(sofar.start, sofar.end) : Promise.resolve(null)]);
-  const expected = Math.round(f.demand.products.reduce((s, p) => s + p.daily.reduce((a, b) => a + b, 0) * p.pricePaise, 0));
-  const link = { label: pick(lang, "Andaaza kholiye", "Open forecast"), href: "/forecast" };
-  if (done && sofar) {
-    const total = done.salesPaise + expected;
-    const label = period === "today" ? pick(lang, "din khatam hone tak", "by closing time") : pick(lang, "mahine ke ant tak", "by the end of the month");
-    return {
-      reply: pick(lang, `${sofar.hi} ${rs(done.salesPaise)} ki sale hui. Andaaza hai ki ${label} kul lagbhag ${rs(total)} tak pahunchegi.`, `${sofar.en}: ${rs(done.salesPaise)} in sales. Expect about ${rs(total)} in all ${label}.`),
-      card: {
-        title: pick(lang, "Sale ka andaaza", "Sales forecast"),
-        rows: [
-          { label: pick(lang, "Ab tak", "So far"), value: rs(done.salesPaise) },
-          { label: pick(lang, "Aur hogi (andaaza)", "Still to come (est.)"), value: rs(expected) },
-          { label: pick(lang, "Kul (andaaza)", "Total (est.)"), value: rs(total), tone: "green" },
-        ],
-        link,
-      },
-    };
-  }
+async function collectionsAnswer(intent: Intent): Promise<AssistantReply> {
+  const lang = intent.language, r = await attempt(getCollections());
+  if (!r.ok) return offline(lang, r.error);
+  const over = r.data.customers.filter((c) => c.overdue).slice(0, 4);
+  if (!over.length) return { reply: pick(lang, "अभी किसी का उधार अपनी आम समय-सीमा से ज़्यादा नहीं रुका है।", "Nobody is past their usual repayment time right now."), options: examples(lang) };
   return {
-    reply: pick(lang, `Agle 7 din mein lagbhag ${rs(expected)} ki sale ka andaaza hai, yaani roz kareeb ${rs(expected / 7)}.`, `Expect about ${rs(expected)} in sales over the next 7 days, around ${rs(expected / 7)} a day.`),
-    card: {
-      title: pick(lang, "Sale ka andaaza", "Sales forecast"),
-      rows: [
-        { label: pick(lang, "Agle 7 din", "Next 7 days"), value: rs(expected), tone: "green" },
-        { label: pick(lang, "Roz lagbhag", "Per day, about"), value: rs(expected / 7) },
-      ],
-      link,
-    },
+    reply: pick(lang, `${inr(r.data.overdue)} अपने समय से ज़्यादा रुका है। पहले इनसे माँगिए: ${over.map((c) => `${spoken(c.customer)} (${inr(c.amount)})`).join(", ")}।`, `${inr(r.data.overdue)} is past its usual time. Start with: ${over.map((c) => `${spoken(c.customer)} (${inr(c.amount)})`).join(", ")}.`),
+    card: { title: pick(lang, "पहले यह वसूल करें", "Collect these first"), rows: over.map((c) => ({ label: `${spoken(c.customer)} · ${c.age} ${pick(lang, "दिन", "days")}`, value: inr(c.amount), tone: "amber" as const })), link: { label: pick(lang, "ग्राहकों का उधार", "Customer credit"), href: "/customers" } },
   };
 }
 
-async function stockRunout(intent: Intent, catalog: Catalog, now: Date): Promise<AssistantReply> {
-  const lang = intent.language;
-  const f = await getForecast(7, now);
-  const today = f.today;
-  const byId = new Map(f.demand.products.map((p) => [p.id, p]));
-  const link = { label: pick(lang, "Andaaza kholiye", "Open forecast"), href: "/forecast" };
-  if (intent.products.length) {
-    const lines: string[] = [];
-    const rows: Card["rows"] = [];
-    for (const said of intent.products.slice(0, 4)) {
-      const m = resolve(said, catalog.products);
-      const hits = m.status === "found" ? [m.entry] : m.status === "ambiguous" ? m.options : [];
-      if (!hits.length) lines.push(notFound(lang, said, "product", m.status === "none" ? m.suggestions : []));
-      for (const hit of hits) {
-        const p = byId.get(hit.id);
-        if (!p) continue;
-        const name = spoken(p.name);
-        const left = qty(lang, p.stock, p.unit);
-        const reorder = p.order.qty > 0 && p.nextDelivery ? pick(lang, ` ${packs(lang, { ...p.order, packSize: p.packSize, unit: p.unit })} mangwa lijiye${p.supplier ? ` ${p.supplier} se` : ""}.`, ` Order ${packs(lang, { ...p.order, packSize: p.packSize, unit: p.unit })}${p.supplier ? ` from ${p.supplier}` : ""}.`) : "";
-        if (p.stock <= 0) lines.push(pick(lang, `${name} khatam ho gaya hai.${reorder}`, `${name} is out of stock.${reorder}`));
-        else if (p.runsOutOn) lines.push(pick(lang, `${name}: ${left} bacha hai, roz lagbhag ${qty(lang, Math.round(p.perDay * 10) / 10, p.unit)} bikta hai, to ${when(lang, p.runsOutOn, today)} tak khatam ho jayega.${reorder}`, `${name}: ${left} left, selling about ${qty(lang, Math.round(p.perDay * 10) / 10, p.unit)} a day, so it runs out ${when(lang, p.runsOutOn, today)}.${reorder}`));
-        else if (p.coverDays === null) lines.push(pick(lang, `${name}: ${left} bacha hai, aajkal bik nahi raha.`, `${name}: ${left} left; it isn't selling lately.`));
-        else lines.push(pick(lang, `${name}: ${left} bacha hai, mahine bhar chalega.`, `${name}: ${left} left, enough for a month.`));
-        rows.push({ label: p.name, value: p.runsOutOn ? formatShortDate(at(p.runsOutOn)) : p.stock <= 0 ? pick(lang, "Khatam", "Out") : pick(lang, "30+ din", "30+ days"), tone: p.stock <= 0 || p.status === "out" ? "red" : p.status === "order" ? "amber" : "green" });
-      }
-    }
-    return { reply: lines.join(" "), card: rows.length ? { title: pick(lang, "Kab khatam hoga", "Runs out on"), rows, link } : undefined };
-  }
-  const soon = f.demand.products.filter((p) => p.runsOutOn && p.runsOutOn <= addDays(today, 7)).sort((a, b) => a.runsOutOn!.localeCompare(b.runsOutOn!));
-  if (!soon.length) return { reply: pick(lang, "Agle 7 din mein kuch khatam hone ka andaaza nahi hai.", "Nothing is expected to run out in the next 7 days."), card: undefined };
-  const top = soon.slice(0, 5).map((p) => `${spoken(p.name)} (${when(lang, p.runsOutOn!, today)})`);
+async function withdrawalAnswer(intent: Intent): Promise<AssistantReply> {
+  const lang = intent.language, r = await attempt(getBriefing(lang === "hinglish" ? "hi" : "en"));
+  if (!r.ok) return offline(lang, r.error);
+  const s = r.data.score;
   return {
-    reply: pick(lang, `Agle 7 din mein ${things(lang, soon.length)} khatam ho sakti hain: ${shortList(lang, top, soon.length)}.`, `${things(lang, soon.length)} may run out in the next 7 days: ${shortList(lang, top, soon.length)}.`),
-    card: { title: pick(lang, "Jaldi khatam honge", "Running out soon"), rows: soon.slice(0, 8).map((p) => ({ label: p.name, value: formatShortDate(at(p.runsOutOn!)), tone: p.runsOutOn! <= addDays(today, 2) ? "red" : "amber" })), link },
-    options: [{ label: pick(lang, "Kya mangwana hai?", "What should I order?"), say: pick(lang, "Kya mangwana hai?", "What should I order?") }],
+    reply: s.safe_withdrawal > 0
+      ? pick(lang, `आप ${inr(s.safe_withdrawal)} तक निकाल सकते हैं, तब भी अगले 30 दिन में पैसा ख़त्म होने का ख़तरा 5% से कम रहेगा।`, `You can safely take out up to ${inr(s.safe_withdrawal)}; the chance of running out of cash in 30 days stays under 5%.`)
+      : pick(lang, "अभी दुकान से पैसा निकालना ठीक नहीं होगा: अगले 30 दिन में पैसा कम पड़ सकता है।", "Better not to take money out right now: cash could run short in the next 30 days."),
+    card: { title: pick(lang, "निकालने योग्य पैसा", "Safe to withdraw"), rows: [{ label: pick(lang, "सुरक्षित रकम", "Safe amount"), value: inr(s.safe_withdrawal), tone: "green" }, { label: "Survival score", value: `${s.score}/100` }], link: { label: pick(lang, "रकम जाँचें", "Check an amount"), href: "/simulate?s=withdraw" } },
   };
 }
 
-async function restockSuggestions(intent: Intent, catalog: Catalog, now: Date): Promise<AssistantReply> {
-  const lang = intent.language;
-  const f = await getForecast(7, now);
-  const supplier = intent.supplier ? resolve(intent.supplier, catalog.suppliers) : null;
-  const only = supplier?.status === "found" ? supplier.entry : null;
-  const list = f.demand.products.filter((p) => p.order.qty > 0 && (p.status === "out" || p.status === "order") && (!only || p.supplierId === only.id));
-  const excess = f.demand.products.filter((p) => p.status === "excess" && p.excess && (!only || p.supplierId === only.id)).sort((a, b) => (b.excess?.lockedPaise ?? 0) - (a.excess?.lockedPaise ?? 0))[0];
-  const avoid = excess ? pick(lang, ` ${spoken(excess.name)} mat mangwaiye, ${excess.coverDays === null ? "bik nahi raha" : `${Math.round(excess.coverDays)} din ka stock pada hai`}.`, ` Don't order ${spoken(excess.name)}: ${excess.coverDays === null ? "it isn't selling" : `${Math.round(excess.coverDays)} days of stock is on the shelf`}.`) : "";
-  const from = only ? pick(lang, `${only.name} se `, `from ${only.name} `) : "";
-  const options: Option[] = [{ label: pick(lang, "Kitne ka maal le sakta hoon?", "How much can I spend?"), say: pick(lang, "Kitne ka maal le sakta hoon?", "How much stock can I buy?") }];
-  if (!list.length) return { reply: pick(lang, `Abhi ${from}kuch mangwane ki zaroorat nahi hai.${avoid}`, `Nothing needs ordering ${from}right now.${avoid}`), options };
-  const total = list.reduce((s, p) => s + p.order.costPaise, 0);
-  const top = list.slice(0, 4).map((p) => `${spoken(p.name)} ${packs(lang, { ...p.order, packSize: p.packSize, unit: p.unit })}`);
+async function runoutAnswer(intent: Intent): Promise<AssistantReply> {
+  const lang = intent.language, r = await attempt(getForecast());
+  if (!r.ok) return offline(lang, r.error);
+  const wanted = intent.products.map((p) => p.toLowerCase().split(" ")[0]);
+  const rows = (wanted.length ? r.data.stock.filter((s) => wanted.some((w) => s.name.toLowerCase().includes(w))) : r.data.stock).sort((a, b) => a.days_left - b.days_left).slice(0, 5);
+  if (!rows.length) return { reply: pick(lang, "इस नाम का सामान नहीं मिला।", "I couldn't find that product."), options: examples(lang) };
+  const when = (d: number) => (d < 1 ? pick(lang, "अभी ख़त्म", "out now") : d > 60 ? pick(lang, "60+ दिन", "60+ days") : pick(lang, `${Math.round(d)} दिन में`, `in ${Math.round(d)} days`));
   return {
-    reply: pick(lang, `${from}${things(lang, list.length)} mangwani hain, kul lagbhag ${rs(total)}: ${shortList(lang, top, list.length)}.${avoid}`, `Order ${things(lang, list.length)} ${from}for about ${rs(total)}: ${shortList(lang, top, list.length)}.${avoid}`),
-    card: {
-      title: pick(lang, "Kya mangwana hai", "To order"),
-      rows: [...list.slice(0, 8).map((p) => ({ label: `${p.name} · ${packs(lang, { ...p.order, packSize: p.packSize, unit: p.unit })}`, value: rs(p.order.costPaise), tone: p.status === "out" ? ("red" as const) : ("amber" as const) })), { label: pick(lang, "Kul", "Total"), value: rs(total) }],
-      link: { label: pick(lang, "Kharid plan kholiye", "Open purchase plan"), href: "/plan" },
-    },
-    options,
+    reply: rows.map((s) => `${spoken(s.name)}: ${when(s.days_left)}`).join("; ") + ".",
+    card: { title: pick(lang, "कब ख़त्म होगा", "When it runs out"), rows: rows.map((s) => ({ label: spoken(s.name), value: when(s.days_left), tone: s.days_left < 3 ? ("red" as const) : s.days_left < 7 ? ("amber" as const) : ("green" as const) })), link: { label: pick(lang, "पूरा पूर्वानुमान", "Full forecast"), href: "/forecast" } },
   };
 }
 
-async function purchasePlan(intent: Intent, now: Date): Promise<AssistantReply> {
-  const lang = intent.language;
-  const asked = intent.amount_rupees != null && intent.amount_rupees > 0 ? Math.round(intent.amount_rupees) * 100 : null;
-  const plan = await getPlan(asked, now);
-  const today = plan.today;
-  const lines = [...plan.basket.lines].sort((a, b) => b.costPaise - a.costPaise);
-  const what = shortList(lang, lines.slice(0, 4).map((l) => `${spoken(l.name)} ${packs(lang, l)}`), lines.length);
-  const gain = plan.basket.profitPaise > 0 ? pick(lang, ` Isse agle hafte lagbhag ${rs(plan.basket.profitPaise)} munafa hoga.`, ` It should earn about ${rs(plan.basket.profitPaise)} in profit next week.`) : "";
-  const link = { label: pick(lang, "Plan kholiye", "Open plan"), href: asked ? `/plan?budget=${asked / 100}` : "/plan" };
-  let reply: string;
-  if (!lines.length) {
-    reply = asked
-      ? pick(lang, `${rs(asked)} mein abhi kuch lena faayde ka nahi hai, ya cash safety cushion ${rs(plan.bufferPaise)} se neeche chala jayega.`, `Nothing is worth buying for ${rs(asked)} right now, or cash would fall below the ${rs(plan.bufferPaise)} cushion.`)
-      : pick(lang, `Abhi naya maal lena theek nahi: aane wale bill ke baad cash safety cushion ${rs(plan.bufferPaise)} se kam reh jayega.`, `Better not to buy stock now: after the coming bills, cash would be below the ${rs(plan.bufferPaise)} cushion.`);
-  } else if (!asked) {
-    reply = pick(
-      lang,
-      `Abhi bina cash ki tension ke ${rs(plan.safePaise)} tak ka maal le sakte hain. Sabse faayde ka: ${what}, kul ${rs(plan.basket.costPaise)}.${gain}`,
-      `You can safely spend up to ${rs(plan.safePaise)} on stock now. The best buy: ${what}, ${rs(plan.basket.costPaise)} in all.${gain}`,
-    );
-  } else if (plan.cut) {
-    reply = pick(
-      lang,
-      `${rs(asked)} poora lagaya to ${when(lang, plan.cut.lowest.day, today)} ko cash ${rs(plan.cut.lowest.paise)} reh jayega, jo safety cushion ${rs(plan.bufferPaise)} se kam hai. Isliye ${rs(plan.basket.costPaise)} ka maal lijiye: ${what}.${gain}`,
-      `Spending all ${rs(asked)} would leave ${rs(plan.cut.lowest.paise)} on ${when(lang, plan.cut.lowest.day, today)}, below the ${rs(plan.bufferPaise)} cushion. So buy ${rs(plan.basket.costPaise)} of stock: ${what}.${gain}`,
-    );
-  } else {
-    const enough = plan.basket.costPaise < asked * 0.9 ? pick(lang, " Isse zyada lena zaroori nahi.", " More than that isn't needed.") : "";
-    reply = pick(lang, `${rs(asked)} mein yeh lijiye: ${what}. Kul ${rs(plan.basket.costPaise)}.${enough}${gain}`, `For ${rs(asked)}, buy: ${what}. ${rs(plan.basket.costPaise)} in all.${enough}${gain}`);
-  }
-  return {
-    reply,
-    card: lines.length
-      ? {
-          title: asked ? pick(lang, `${rs(asked)} ka plan`, `Plan for ${rs(asked)}`) : pick(lang, "Kharid plan", "Purchase plan"),
-          rows: [
-            ...lines.slice(0, 6).map((l) => ({ label: `${l.name} · ${packs(lang, l)}`, value: rs(l.costPaise) })),
-            { label: pick(lang, "Kul kharid", "Total"), value: rs(plan.basket.costPaise), tone: "green" as const },
-            { label: pick(lang, `Sabse kam cash (${formatShortDate(at(plan.cash.lowest.day))})`, `Lowest cash (${formatShortDate(at(plan.cash.lowest.day))})`), value: rs(plan.cash.lowest.paise), tone: plan.cash.lowest.paise < plan.bufferPaise ? ("amber" as const) : ("green" as const) },
-          ],
-          link,
-        }
-      : { title: pick(lang, "Kharid plan", "Purchase plan"), rows: [{ label: pick(lang, "Safety cushion", "Safety cushion"), value: rs(plan.bufferPaise) }], link },
-  };
-}
-
-export const EXAMPLES: Option[] = [
-  { label: "Aaj kya karna chahiye?", say: "Aaj kya karna chahiye?" },
-  { label: "Aaj kitni sale hui?", say: "Aaj kitni sale hui?" },
-  { label: "Kya khatam hone wala hai?", say: "Kya khatam hone wala hai?" },
-  { label: "Kis kis ka udhaar baaki hai?", say: "Kis kis ka udhaar baaki hai?" },
-  { label: "Kal kitna kamaya?", say: "Kal kitna kamaya?" },
-  { label: "10000 mein kya kharidun?", say: "10000 mein kya kharidun?" },
+/** Quick-reply buttons; `say` is sent back as the next message, so in Hindi it is plain Devanagari Hindi. */
+const examples = (lang: Lang): Option[] => [
+  { label: pick(lang, "आज कितनी बिक्री हुई?", "How much did I sell today?"), say: pick(lang, "आज कितनी बिक्री हुई?", "How much did I sell today?") },
+  { label: pick(lang, "क्या ख़त्म होने वाला है?", "What is running low?"), say: pick(lang, "क्या ख़त्म होने वाला है?", "What is running low?") },
+  { label: pick(lang, "किस-किस का उधार बाकी है?", "Who owes me money?"), say: pick(lang, "किस-किस का उधार बाकी है?", "Who owes me money?") },
 ];
 
+const unitHi = (u: string) => UNIT_HI[u] ?? u;
+
 const WRITE_LABEL: Record<string, [string, string]> = {
-  record_sale: ["sale record karna", "recording a sale"],
-  record_credit: ["udhaar likhna", "writing udhaar"],
-  record_payment: ["payment record karna", "recording a payment"],
-  add_stock: ["naya stock jodna", "adding new stock"],
-  adjust_stock: ["stock theek karna", "correcting stock"],
-  add_customer: ["naya customer jodna", "adding a customer"],
-  add_product: ["naya saamaan jodna", "adding a product"],
+  record_sale: ["बिक्री दर्ज करना", "recording a sale"],
+  record_credit: ["उधार लिखना", "recording credit"],
+  record_payment: ["भुगतान दर्ज करना", "recording a payment"],
+  add_stock: ["नया स्टॉक जोड़ना", "adding new stock"],
+  adjust_stock: ["स्टॉक ठीक करना", "correcting stock"],
+  add_customer: ["नया ग्राहक जोड़ना", "adding a customer"],
+  add_product: ["नया सामान जोड़ना", "adding a product"],
 };
 
 /** The assistant's answer to one parsed message. */
+/** "Agle hafte kitni sale hogi?": next 7 days of expected sales (demand × selling price), what sells most, what will run out first. */
+async function revenueForecastAnswer(intent: Intent): Promise<AssistantReply> {
+  const lang = intent.language;
+  const [r, inv] = await Promise.all([attempt(getForecast()), getInventory()]);
+  if (!r.ok) return offline(lang, r.error);
+  const price = new Map(inv.map((p) => [p.id, p.sellingPricePaise / 100]));
+  const rows = r.data.stock.map((s) => ({ ...s, rev: s.demand_7d * (price.get(s.id) ?? 0) })).sort((a, b) => b.rev - a.rev);
+  const total = rows.reduce((t, x) => t + x.rev, 0);
+  const top = rows.slice(0, 3);
+  const short = rows.filter((x) => x.days_left < 7 && x.demand_7d >= 1).sort((a, b) => a.days_left - b.days_left).slice(0, 3);
+  const names = (l: typeof rows) => l.map((x) => spoken(x.name)).join(", ");
+  return {
+    reply: pick(
+      lang,
+      `अगले 7 दिन में लगभग ${inr(total)} की बिक्री होने का अनुमान है। सबसे ज़्यादा बिकेगा: ${names(top)}।${short.length ? ` ${names(short)} 7 दिन से पहले ख़त्म हो सकता है, मँगवा लीजिए।` : ""}`,
+      `Expect about ${inr(total)} of sales in the next 7 days. Top sellers: ${names(top)}.${short.length ? ` ${names(short)} may run out within 7 days, so reorder.` : ""}`,
+    ),
+    card: {
+      title: pick(lang, "अगले 7 दिन", "Next 7 days"),
+      rows: [
+        { label: pick(lang, "अनुमानित बिक्री", "Expected sales"), value: inr(total), tone: "green" as const },
+        ...top.map((x) => ({ label: spoken(x.name), value: inr(x.rev) })),
+        ...short.map((x) => ({ label: pick(lang, `${spoken(x.name)} ख़त्म`, `${spoken(x.name)} runs out`), value: x.days_left < 1 ? pick(lang, "अभी", "now") : pick(lang, `${Math.round(x.days_left)} दिन में`, `in ${Math.round(x.days_left)} days`), tone: "red" as const })),
+      ],
+      link: { label: pick(lang, "पूरा पूर्वानुमान", "Full forecast"), href: "/forecast" },
+    },
+    options: [{ label: pick(lang, "क्या ख़रीदूँ?", "What should I buy?"), say: pick(lang, "10000 में क्या ख़रीदूँ?", "What should I buy with 10000?") }],
+  };
+}
+
 export async function answer(intent: Intent, catalog: Catalog, now = new Date()): Promise<AssistantReply> {
   const lang = intent.language;
   switch (intent.intent) {
@@ -708,41 +555,38 @@ export async function answer(intent: Intent, catalog: Catalog, now = new Date())
     case "add_product": {
       const [hi, en] = WRITE_LABEL[intent.intent];
       return {
-        reply: pick(lang, `Bolkar ${hi} agla feature hai, jo jaldi aa raha hai. Abhi main sale, stock aur udhaar ke sawaalon ka jawab de sakta hoon.`, `Voice entry for ${en} is coming next. For now I can answer questions about sales, stock and udhaar.`),
-        options: EXAMPLES,
+        reply: pick(lang, `बोलकर ${hi} अगला फ़ीचर है, जो जल्दी आ रहा है। अभी मैं बिक्री, स्टॉक और उधार के सवालों का जवाब दे सकता हूँ।`, `Voice entry for ${en} is coming next. For now I can answer questions about sales, stock and customer credit.`),
+        options: examples(lang),
       };
     }
-    case "profit_summary":
-      return profitSummary(intent, now);
-    case "cash_position":
-      return cashPosition(intent, now);
-    case "cash_forecast":
-      return cashForecast(intent, now);
-    case "forecast_revenue":
-      return forecastRevenue(intent, now);
-    case "stock_runout":
-      return stockRunout(intent, catalog, now);
-    case "restock_suggestions":
-      return restockSuggestions(intent, catalog, now);
-    case "purchase_plan":
-      return purchasePlan(intent, now);
     case "morning_briefing":
-      return morningBriefing(intent, now);
-    case "collections":
-      return collections(intent, now);
+      return briefingAnswer(intent);
+    case "cash_forecast":
+      return cashForecastAnswer(intent);
+    case "purchase_plan":
+    case "restock_suggestions":
+      return planAnswer(intent);
     case "what_if":
-      return whatIf(intent, catalog, now);
+      return whatIfAnswer(intent);
+    case "collections":
+      return collectionsAnswer(intent);
+    case "safe_withdrawal":
+      return withdrawalAnswer(intent);
+    case "stock_runout":
+      return runoutAnswer(intent);
+    case "forecast_revenue":
+      return revenueForecastAnswer(intent);
     case "greeting":
-      return { reply: pick(lang, "Namaste! Boliye, dukaan ka kya hisaab dekhna hai?", "Namaste! What would you like to know about the shop?"), options: EXAMPLES };
+      return { reply: pick(lang, "नमस्ते! बोलिए, दुकान का क्या हिसाब देखना है?", "Hello! What would you like to know about the shop?"), options: examples(lang) };
     case "help":
       return {
-        reply: pick(lang, "Main aapki dukaan ki sale, munafa, galle ka paisa, stock aur udhaar bata sakta hoon, aage ka andaaza aur kya kharidna hai bata sakta hoon, aur entry likh, badal ya hata sakta hoon. Jaise: aaj kya karna chahiye, kal kitna kamaya, 10000 mein kya kharidun, Sharma kal 8000 maange to kya hoga, ya 300 bijli ka bill diya.", "I can tell you your sales, profit, cash, stock and udhaar, forecast what's coming and what to buy, and write, change or take back entries. For example: what to do today, yesterday's profit, what to buy with 10,000, what if Sharma wants 8,000 tomorrow, or paid 300 for electricity."),
-        options: EXAMPLES,
+        reply: pick(lang, "मैं आपकी दुकान की बिक्री, स्टॉक और उधार के बारे में बता सकता हूँ। जैसे: आज कितनी बिक्री हुई, कौन सी चीज़ कम है, या किसका कितना उधार है।", "I can tell you about your sales, stock and customer credit. For example: today's sales, what is running low, or how much a customer owes."),
+        options: examples(lang),
       };
     default:
       return {
-        reply: pick(lang, "Maaf kijiye, yeh main samajh nahi paaya. Aap sale, stock ya udhaar ke baare mein pooch sakte hain.", "Sorry, I didn't understand that. You can ask about sales, stock or udhaar."),
-        options: EXAMPLES,
+        reply: pick(lang, "माफ़ कीजिए, यह मैं समझ नहीं पाया। आप बिक्री, स्टॉक या उधार के बारे में पूछ सकते हैं।", "Sorry, I didn't understand that. You can ask about sales, stock or customer credit."),
+        options: examples(lang),
       };
   }
 }

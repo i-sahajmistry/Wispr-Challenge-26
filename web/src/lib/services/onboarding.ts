@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { schema, type DB } from "@/lib/db";
 import { wipeDatabase } from "@/lib/db/seed";
 import { rupeesToPaise } from "@/lib/money";
@@ -9,38 +8,6 @@ import { addMonths, istDate } from "@/lib/time";
 type Unit = (typeof schema.unitEnum.enumValues)[number];
 type Kind = (typeof schema.obligationKindEnum.enumValues)[number];
 
-/** What the setup screen may send (validated again on the server before anything is saved). */
-const money = z.number().finite().min(0).max(10_000_000);
-const text = (max: number) => z.string().trim().max(max);
-
-export const onboardSchema = z.object({
-  store: z.object({ name: text(80).min(1, "Enter the shop name."), city: text(60).min(1, "Enter the city."), phone: text(20).optional() }),
-  suppliers: z.array(z.object({ key: text(20), name: text(80), phone: text(20).optional(), creditDays: z.number().int().min(0).max(120) })).max(30),
-  products: z
-    .array(
-      z.object({
-        name: text(80).min(1),
-        category: text(40).min(1),
-        unit: z.enum(["kg", "litre", "packet", "piece", "bottle", "dozen"]),
-        buy: money,
-        sell: money,
-        qty: money,
-        min: money,
-        supplierKey: text(20).optional(),
-        packSize: z.number().positive().max(10_000).optional(),
-        shelfLifeDays: z.number().int().positive().max(3650).nullable().optional(),
-        essential: z.boolean().optional(),
-        aliases: z.array(text(40)).max(20).optional(),
-      }),
-    )
-    .min(1, "Pick at least one product for your shop.")
-    .max(500),
-  cash: z.object({ drawer: money, bank: money }),
-  fixedCosts: z
-    .array(z.object({ kind: z.enum(["rent", "salary", "electricity", "loan", "other"]), title: text(60), amount: money, day: z.number().int().min(1).max(31), dueOn: z.string().optional() }))
-    .max(20),
-});
-
 /** Everything needed to open a shop; prices and amounts are in rupees (the form's language). */
 export type OnboardInput = {
   store: { name: string; city: string; phone?: string };
@@ -50,7 +17,8 @@ export type OnboardInput = {
     category: string;
     unit: Unit;
     buy: number;
-    sell: number;
+    /** Ignored: the selling price is set on the first sale. */
+    sell?: number;
     qty: number;
     min: number;
     supplierKey?: string;
@@ -81,8 +49,8 @@ export async function createShop(db: DB, input: OnboardInput) {
   if (!input.store.city.trim()) throw new ServiceError("invalid", "City is required.");
   if (input.products.length === 0) throw new ServiceError("invalid", "Pick at least one product for your shop.");
   for (const p of input.products) {
-    if (!(p.buy > 0) || !(p.sell > 0)) throw new ServiceError("invalid", `${p.name}: buying and selling price must be more than zero.`);
-    if (p.qty < 0 || p.min < 0) throw new ServiceError("invalid", `${p.name}: stock cannot be negative.`);
+    if (!(p.buy > 0)) throw new ServiceError("invalid", "{name}: buying price must be more than zero.", { name: p.name });
+    if (p.qty < 0 || p.min < 0) throw new ServiceError("invalid", "{name}: stock cannot be negative.", { name: p.name });
   }
   if (input.cash.drawer < 0 || input.cash.bank < 0) throw new ServiceError("invalid", "Opening cash cannot be negative.");
 
@@ -106,7 +74,8 @@ export async function createShop(db: DB, input: OnboardInput) {
         category: p.category,
         unit: p.unit,
         purchasePricePaise: rupeesToPaise(p.buy),
-        sellingPricePaise: rupeesToPaise(p.sell),
+        sellingPricePaise: 0, // set on the first sale
+        allowUnpriced: true,
         openingQty: p.qty,
         minStock: p.min,
         supplierId: (p.supplierKey && supplierIds.get(p.supplierKey)) || null,

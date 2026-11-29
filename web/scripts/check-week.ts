@@ -53,6 +53,7 @@ async function main() {
     cash: { drawer: 20000, bank: 5000 },
     fixedCosts: [{ kind: "rent", title: "Shop rent", amount: 8000, day: 5 }, { kind: "salary", title: "Helper", amount: 6000, day: 1 }],
   });
+  for (const p of CATALOG) await db.update(schema.products).set({ sellingPricePaise: p.sell * 100 }).where(sql`name = ${p.name}`);
   const prod = Object.fromEntries((await db.select().from(schema.products)).map((p) => [p.name, p]));
   // The shop opened the evening before the first trading day (Dettol 45 days earlier).
   await db.execute(sql`update cash_entries set created_at = ${istAt(addDays(first, -1), 18)} where kind = 'opening'`);
@@ -163,6 +164,29 @@ async function main() {
   ok(col.totalOwedPaise === totalOwed * 100, `collections ₹${col.totalOwedPaise / 100} = udhaar tally`);
   const brief = await getBriefing(now);
   ok(Array.isArray(brief.actions) && brief.actions.length > 0, `briefing: ${brief.actions.length} actions for the owner`);
+
+
+  console.log("what the screens and the assistant get (advice layer)");
+  const adv = await import("../src/lib/engine/advice");
+  const [b, fc, pl, co, cr] = await Promise.all([adv.getBriefing("en"), adv.getForecast(), adv.getPlan(10000), adv.getCollections(), adv.getCredit()]);
+  ok(b.score.score >= 0 && b.score.score <= 100 && b.score.p_cashout >= 0 && b.score.p_cashout <= 1, `briefing: survival score ${b.score.score}/100, cash-out risk ${Math.round(b.score.p_cashout * 100)}%, safe to withdraw ₹${b.score.safe_withdrawal}`);
+  ok(b.actions.length > 0 && b.actions.every((a) => ["high", "medium", "opportunity"].includes(a.priority) && a.title && a.detail), `briefing: ${b.actions.length} actions, each with a priority and a reason`);
+  ok(b.receivables.total === Math.round(totalOwed) && b.receivables.top.every((t) => t.age >= 0 && t.usual > 0), `briefing: udhaar ₹${b.receivables.total}, overdue ₹${b.receivables.overdue}`);
+  ok(fc.cash.p50.length === 30 && fc.cash.p10.every((v, i) => v <= fc.cash.p50[i] && fc.cash.p50[i] <= fc.cash.p90[i]), "forecast: 30-night cash band ordered p10 ≤ p50 ≤ p90");
+  ok(fc.cash.p_short.every((v) => v >= 0 && v <= 1) && fc.stock.length === CATALOG.length, "forecast: shortfall chances in [0,1], one stock row per product");
+  ok(fc.stock[0].days_left <= fc.stock[fc.stock.length - 1].days_left, `forecast: stock sorted by days left (first: ${fc.stock[0].name})`);
+  ok(pl.spend <= 10000 + 1e-6 && pl.items.every((i) => i.qty % i.pack === 0), `plan: ₹${pl.spend} within the ₹10,000 budget, whole packs`);
+  ok(pl.ideal.spend >= pl.spend - 1e-6 && pl.pay_now + pl.on_credit === pl.spend, "plan: ideal basket ≥ budgeted basket; pay-now + on-credit = spend");
+  ok(co.total === Math.round(totalOwed) && co.customers.every((c) => c.expected <= c.amount), `collections: ₹${co.total} owed, ₹${co.overdue} overdue`);
+  ok(cr.customers.length === 2 && cr.customers.every((c) => c.p_default >= 0 && c.p_default < 1 && c.limit >= 0), `credit: a limit for every customer (${cr.customers.map((c) => `${c.customer} ₹${c.limit}`).join(", ")})`);
+  const shock = await adv.runWhatIf({ type: "supplier_demand", amount: 8000, day: 1, delay_days: 10 });
+  ok(shock.after.p_cashout >= shock.before.p_cashout && shock.alternative !== null, `what-if supplier asks ₹8,000: cash-out risk ${Math.round(shock.before.p_cashout * 100)}% → ${Math.round(shock.after.p_cashout * 100)}%, ${shock.verdict}`);
+  const draw = await adv.runWhatIf({ type: "withdraw", amount: 5000 });
+  ok(draw.after.p_cashout >= draw.before.p_cashout, `what-if withdraw ₹5,000: ${draw.verdict}`);
+  const scheme = await adv.runWhatIf({ type: "scheme", sup: 0, spend: 20000, disc: 0.1 });
+  ok(["go", "no-go"].includes(scheme.verdict) && scheme.notes.length > 0, `what-if scheme ₹20,000 at 10% off: ${scheme.verdict}`);
+  const clear = await adv.runWhatIf({ type: "clear", sku: "Dettol 500ml", discount: 0.2 });
+  ok(clear.verdict === "go", "what-if clearing dead stock at 20% off: go");
 
   console.log(failed ? `\n${failed} FAILED` : "\nAll passed");
   if (process.env.LOAD) console.log("Loaded into the real database. Start the app.");
