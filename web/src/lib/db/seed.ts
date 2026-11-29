@@ -8,8 +8,8 @@ import {
   FIXED_COSTS,
   LOW_AT_END,
   OPENING_CASH,
-  BIG_BUY,
   OVERSTOCK,
+  ONE_OFF_PAYMENTS,
   OWNER_WEEKLY_WITHDRAWAL,
   PACK_SIZE,
   PRICE_BEFORE,
@@ -165,7 +165,7 @@ export function generate(now: Date) {
   };
 
   // Expected daily demand per product, used for opening stock and restock targets.
-  const BILLS_PER_DAY = 44;
+  const BILLS_PER_DAY = 76;
   const ITEMS_PER_BILL = 2.3;
   const sumPop = prods.reduce((s, p) => s + p.pop, 0);
   const daily = (p: P) => (BILLS_PER_DAY * ITEMS_PER_BILL * p.pop * (p.qty.reduce((a, b) => a + b, 0) / p.qty.length)) / sumPop;
@@ -359,8 +359,8 @@ export function generate(now: Date) {
 
       const total = lines.reduce((s, l) => s + lineTotalPaise(l.q, l.price), 0);
       const owed = customer ? balance.get(customer.id)! : 0;
-      const creditP: Record<Habit, number> = { cash: 0, credit_regular: 0.5, credit_slow: 0.55, credit_overdue: day < "2026-11-10" ? 0.6 : 0 };
-      const canCredit = customer && owed < paise(customer.habit === "credit_overdue" ? 4200 : 2600);
+      const creditP: Record<Habit, number> = { cash: 0, credit_regular: 0.3, credit_slow: 0.35, credit_overdue: day < "2026-11-10" ? 0.4 : 0 };
+      const canCredit = customer && owed < paise(customer.habit === "credit_overdue" ? 2200 : 1200);
       let method: "cash" | "upi" | "credit" | "mixed";
       if (customer && canCredit && chance(creditP[customer.habit])) method = chance(0.1) && total > 10000 ? "mixed" : "credit";
       else method = chance(day < "2026-10-15" ? 0.4 : 0.46) ? "upi" : "cash";
@@ -381,10 +381,10 @@ export function generate(now: Date) {
 
     // Occasional lump-sum udhar with no item list ("500 ka samaan udhaar"), as in the PRD.
     for (const c of custs) {
-      if (c.habit === "cash" || !chance(0.035)) continue;
+      if (c.habit === "cash" || !chance(0.02)) continue;
       if (c.habit === "credit_overdue" && day >= "2026-11-10") continue;
-      if (balance.get(c.id)! > paise(2600)) continue;
-      const amount = paise(round10(between(100, 700)));
+      if (balance.get(c.id)! > paise(1200)) continue;
+      const amount = paise(round10(between(100, 400)));
       const at = istAt(day, Math.floor(between(17, 21)), Math.floor(between(0, 60)));
       if (!isPast(at)) continue;
       const saleId = randomUUID();
@@ -404,7 +404,7 @@ export function generate(now: Date) {
     };
     for (const f of FIXED_COSTS) {
       if (dayOfMonth !== f.day) continue;
-      const amount = f.kind === "electricity" ? round10(day.slice(5, 7) === "10" ? between(3600, 4200) : between(2800, 3400)) : f.amount;
+      const amount = f.kind === "electricity" ? round10(day.slice(5, 7) === "10" ? between(2900, 3300) : between(2300, 2800)) : f.amount;
       spend(f.kind, amount, f.title, f.kind === "electricity" ? 12 : f.kind === "rent" ? 10 : 11);
     }
     if (chance(0.3)) spend("delivery", round10(between(80, 250)), "Home delivery (rickshaw)", Math.floor(between(11, 20)));
@@ -425,12 +425,12 @@ export function generate(now: Date) {
       if (money.cash > paise(25000)) transfer("cash", money.cash - paise(10000), istAt(day, 21, 50), "Galle se bank mein jama");
       dailyMoney.push({ day, cash: money.cash, bank: money.bank });
     }
-    if (day === BIG_BUY.day) {
+    for (const out of ONE_OFF_PAYMENTS) {
+      if (out.day !== day) continue;
       const at = istAt(day, 13);
-      if (isPast(at)) {
-        payFrom("bank", paise(BIG_BUY.amount), at);
-        cashEntries.push({ account: "bank", kind: "other", amountPaise: -paise(BIG_BUY.amount), note: BIG_BUY.note, source: "seed", createdAt: at });
-      }
+      if (!isPast(at)) continue;
+      payFrom("bank", paise(out.amount), at);
+      cashEntries.push({ account: "bank", kind: "other", amountPaise: -paise(out.amount), note: out.note, source: "seed", createdAt: at });
     }
   }
 

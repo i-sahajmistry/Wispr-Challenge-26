@@ -8,7 +8,7 @@
 | Time | Screen | Say / tap | What to point out |
 |---|---|---|---|
 | 0:00–0:15 | Home | "Kirana owners see sales, not profit. Dukaan CFO is a CFO for every shop, by voice." | Yesterday's profit (not sales), cash in drawer + bank, udhaar to collect |
-| 0:15–0:40 | Home → mic | Tap the mic: **"Aaj kya karna chahiye?"** | Spoken top 3: pay Sharma by tomorrow, collect udhaar from Deepak, Mohan Singh, Imran, order toor dal and cheeni for Monday. The same list is on Home under "Aaj kya karein". |
+| 0:15–0:40 | Home → mic | Tap the mic: **"Aaj kya karna chahiye?"** | Spoken top 3: pay Sharma by tomorrow, order cheeni, Maggi and more for Monday, collect udhaar from Deepak, Mohan Singh, Imran and others, and don't buy refined oil (22 days of stock). The same list is on Home under "Aaj kya karein". |
 | 0:40–1:05 | Forecast | Open **Forecast** (15 days) | Cash each night with the pessimistic line and the cushion; bills due; "will run out before delivery"; ₹ stuck in refined oil (overstock) |
 | 1:05–1:40 | Bolo | **"10000 mein kya kharidun?"** then open the plan | The basket by supplier with delivery and payment dates, profit it adds, what's left out (refined oil: too much stock), cash stays above the cushion. Note: the LLM didn't pick these; an exact optimizer did. |
 | 1:40–2:15 | Bolo | **"Sharma kal 8000 maang raha hai, aur Mohan ka payment late hoga"** | Cash falls below the cushion (and near zero). The reply already says what to do. |

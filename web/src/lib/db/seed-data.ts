@@ -36,18 +36,18 @@ export const SUPPLIERS: Record<SupplierKey, { name: string; phone: string; addre
 
 export const PRODUCTS: SeedProduct[] = [
   // Staples (loose, by kg)
-  { name: "Aata (loose)", aliases: ["aata", "atta", "gehun ka aata", "आटा", "flour"], category: "Staples", unit: "kg", buy: 36, sell: 42, min: 15, pop: 9, qty: [1, 2, 5, 5, 10], supplier: "sharma", cover: 10 },
+  { name: "Aata (loose)", aliases: ["aata", "atta", "gehun ka aata", "आटा", "flour"], category: "Staples", unit: "kg", buy: 34, sell: 42, min: 15, pop: 9, qty: [1, 2, 5, 5, 10], supplier: "sharma", cover: 10 },
   { name: "Aashirvaad Aata 5kg", aliases: ["aashirvaad", "ashirwad aata", "packet aata"], category: "Staples", unit: "packet", buy: 262, sell: 285, min: 6, pop: 3, qty: [1], supplier: "agarwal" },
-  { name: "Chawal (Sona Masoori, loose)", aliases: ["chawal", "rice", "चावल", "sona masoori"], category: "Staples", unit: "kg", buy: 48, sell: 56, min: 15, pop: 7, qty: [1, 2, 2, 5], supplier: "sharma", cover: 10 },
+  { name: "Chawal (Sona Masoori, loose)", aliases: ["chawal", "rice", "चावल", "sona masoori"], category: "Staples", unit: "kg", buy: 45, sell: 56, min: 15, pop: 7, qty: [1, 2, 2, 5], supplier: "sharma", cover: 10 },
   { name: "India Gate Basmati 1kg", aliases: ["basmati", "basmati chawal", "india gate"], category: "Staples", unit: "packet", buy: 128, sell: 145, min: 5, pop: 2, qty: [1, 1, 2], supplier: "agarwal", festive: true },
   { name: "Cheeni (loose)", aliases: ["cheeni", "chini", "sugar", "चीनी", "shakkar"], category: "Staples", unit: "kg", buy: 42, sell: 48, min: 12, pop: 9, qty: [0.5, 1, 1, 2, 5], supplier: "sharma", cover: 8, festive: true },
-  { name: "Toor Dal (loose)", aliases: ["arhar dal", "toor dal", "tuvar dal", "दाल", "dal"], category: "Staples", unit: "kg", buy: 142, sell: 160, min: 8, pop: 6, qty: [0.5, 1, 1, 2], supplier: "sharma" },
-  { name: "Moong Dal (loose)", aliases: ["moong dal", "moong"], category: "Staples", unit: "kg", buy: 112, sell: 128, min: 5, pop: 3, qty: [0.5, 1], supplier: "sharma" },
-  { name: "Chana Dal (loose)", aliases: ["chana dal", "chane ki dal"], category: "Staples", unit: "kg", buy: 82, sell: 95, min: 5, pop: 3, qty: [0.5, 1], supplier: "sharma", festive: true },
-  { name: "Besan (loose)", aliases: ["besan", "gram flour", "बेसन"], category: "Staples", unit: "kg", buy: 84, sell: 98, min: 5, pop: 3, qty: [0.5, 1], supplier: "sharma", festive: true },
-  { name: "Poha (loose)", aliases: ["poha", "chivda"], category: "Staples", unit: "kg", buy: 52, sell: 62, min: 4, pop: 2, qty: [0.5, 1], supplier: "sharma" },
-  { name: "Suji (loose)", aliases: ["suji", "sooji", "rava"], category: "Staples", unit: "kg", buy: 40, sell: 48, min: 4, pop: 2, qty: [0.5, 1], supplier: "sharma", festive: true },
-  { name: "Maida (loose)", aliases: ["maida", "मैदा"], category: "Staples", unit: "kg", buy: 34, sell: 40, min: 4, pop: 2, qty: [0.5, 1, 2], supplier: "sharma", festive: true },
+  { name: "Toor Dal (loose)", aliases: ["arhar dal", "toor dal", "tuvar dal", "दाल", "dal"], category: "Staples", unit: "kg", buy: 134, sell: 160, min: 8, pop: 6, qty: [0.5, 1, 1, 2], supplier: "sharma" },
+  { name: "Moong Dal (loose)", aliases: ["moong dal", "moong"], category: "Staples", unit: "kg", buy: 104, sell: 128, min: 5, pop: 3, qty: [0.5, 1], supplier: "sharma" },
+  { name: "Chana Dal (loose)", aliases: ["chana dal", "chane ki dal"], category: "Staples", unit: "kg", buy: 77, sell: 95, min: 5, pop: 3, qty: [0.5, 1], supplier: "sharma", festive: true },
+  { name: "Besan (loose)", aliases: ["besan", "gram flour", "बेसन"], category: "Staples", unit: "kg", buy: 79, sell: 98, min: 5, pop: 3, qty: [0.5, 1], supplier: "sharma", festive: true },
+  { name: "Poha (loose)", aliases: ["poha", "chivda"], category: "Staples", unit: "kg", buy: 49, sell: 62, min: 4, pop: 2, qty: [0.5, 1], supplier: "sharma" },
+  { name: "Suji (loose)", aliases: ["suji", "sooji", "rava"], category: "Staples", unit: "kg", buy: 38, sell: 48, min: 4, pop: 2, qty: [0.5, 1], supplier: "sharma", festive: true },
+  { name: "Maida (loose)", aliases: ["maida", "मैदा"], category: "Staples", unit: "kg", buy: 32, sell: 40, min: 4, pop: 2, qty: [0.5, 1, 2], supplier: "sharma", festive: true },
 
   // Oil and ghee
   { name: "Fortune Mustard Oil 1L", aliases: ["sarson ka tel", "mustard oil", "fortune tel", "tel", "सरसों का तेल"], category: "Oil & Ghee", unit: "bottle", buy: 168, sell: 185, min: 8, pop: 6, qty: [1, 1, 2], supplier: "agarwal", festive: true },
@@ -66,42 +66,42 @@ export const PRODUCTS: SeedProduct[] = [
   // Snacks and biscuits
   { name: "Maggi Masala Noodles 70g", aliases: ["maggi", "noodles", "मैगी"], category: "Snacks", unit: "packet", buy: 13, sell: 15, min: 24, pop: 8, qty: [1, 2, 4, 4], supplier: "fmcg", cover: 7 },
   { name: "Parle-G Biscuit", aliases: ["parle g", "parle", "biscuit", "बिस्कुट"], category: "Snacks", unit: "packet", buy: 9, sell: 10, min: 24, pop: 8, qty: [1, 2, 3], supplier: "fmcg", cover: 7 },
-  { name: "Britannia Good Day", aliases: ["good day", "britannia"], category: "Snacks", unit: "packet", buy: 27, sell: 30, min: 10, pop: 3, qty: [1, 2], supplier: "fmcg" },
-  { name: "Lay's Chips", aliases: ["lays", "chips", "wafers"], category: "Snacks", unit: "packet", buy: 18, sell: 20, min: 15, pop: 5, qty: [1, 2, 3], supplier: "snacks", cover: 8 },
-  { name: "Kurkure", aliases: ["kurkure"], category: "Snacks", unit: "packet", buy: 18, sell: 20, min: 15, pop: 4, qty: [1, 2], supplier: "snacks", cover: 8 },
-  { name: "Haldiram Aloo Bhujia 200g", aliases: ["bhujia", "namkeen", "haldiram"], category: "Snacks", unit: "packet", buy: 48, sell: 55, min: 6, pop: 3, qty: [1, 2], supplier: "snacks", festive: true },
-  { name: "Haldiram Soan Papdi 250g", aliases: ["soan papdi", "sohan papdi", "mithai"], category: "Snacks", unit: "packet", buy: 88, sell: 99, min: 4, pop: 1, qty: [1, 2], supplier: "snacks", festive: true },
-  { name: "Cadbury Dairy Milk 50g", aliases: ["dairy milk", "chocolate", "cadbury"], category: "Snacks", unit: "piece", buy: 45, sell: 50, min: 10, pop: 2.5, qty: [1, 2], supplier: "fmcg", festive: true },
+  { name: "Britannia Good Day", aliases: ["good day", "britannia"], category: "Snacks", unit: "packet", buy: 26, sell: 30, min: 10, pop: 3, qty: [1, 2], supplier: "fmcg" },
+  { name: "Lay's Chips", aliases: ["lays", "chips", "wafers"], category: "Snacks", unit: "packet", buy: 17, sell: 20, min: 15, pop: 5, qty: [1, 2, 3], supplier: "snacks", cover: 8 },
+  { name: "Kurkure", aliases: ["kurkure"], category: "Snacks", unit: "packet", buy: 17, sell: 20, min: 15, pop: 4, qty: [1, 2], supplier: "snacks", cover: 8 },
+  { name: "Haldiram Aloo Bhujia 200g", aliases: ["bhujia", "namkeen", "haldiram"], category: "Snacks", unit: "packet", buy: 47, sell: 55, min: 6, pop: 3, qty: [1, 2], supplier: "snacks", festive: true },
+  { name: "Haldiram Soan Papdi 250g", aliases: ["soan papdi", "sohan papdi", "mithai"], category: "Snacks", unit: "packet", buy: 85, sell: 99, min: 4, pop: 1, qty: [1, 2], supplier: "snacks", festive: true },
+  { name: "Cadbury Dairy Milk 50g", aliases: ["dairy milk", "chocolate", "cadbury"], category: "Snacks", unit: "piece", buy: 43, sell: 50, min: 10, pop: 2.5, qty: [1, 2], supplier: "fmcg", festive: true },
 
   // Beverages
-  { name: "Tata Tea Premium 250g", aliases: ["chai patti", "tata tea", "tea", "chai", "चाय पत्ती"], category: "Beverages", unit: "packet", buy: 132, sell: 145, min: 6, pop: 4, qty: [1], supplier: "agarwal" },
-  { name: "Red Label Tea 250g", aliases: ["red label", "brooke bond"], category: "Beverages", unit: "packet", buy: 128, sell: 140, min: 4, pop: 2, qty: [1], supplier: "agarwal" },
-  { name: "Bru Instant Coffee 50g", aliases: ["coffee", "bru"], category: "Beverages", unit: "packet", buy: 98, sell: 110, min: 3, pop: 1, qty: [1], supplier: "fmcg" },
-  { name: "Coca-Cola 750ml", aliases: ["coke", "cold drink", "coca cola"], category: "Beverages", unit: "bottle", buy: 40, sell: 45, min: 8, pop: 3, qty: [1, 2], supplier: "snacks", festive: true },
+  { name: "Tata Tea Premium 250g", aliases: ["chai patti", "tata tea", "tea", "chai", "चाय पत्ती"], category: "Beverages", unit: "packet", buy: 125, sell: 145, min: 6, pop: 4, qty: [1], supplier: "agarwal" },
+  { name: "Red Label Tea 250g", aliases: ["red label", "brooke bond"], category: "Beverages", unit: "packet", buy: 120, sell: 140, min: 4, pop: 2, qty: [1], supplier: "agarwal" },
+  { name: "Bru Instant Coffee 50g", aliases: ["coffee", "bru"], category: "Beverages", unit: "packet", buy: 95, sell: 110, min: 3, pop: 1, qty: [1], supplier: "fmcg" },
+  { name: "Coca-Cola 750ml", aliases: ["coke", "cold drink", "coca cola"], category: "Beverages", unit: "bottle", buy: 39, sell: 45, min: 8, pop: 3, qty: [1, 2], supplier: "snacks", festive: true },
   { name: "Frooti 160ml", aliases: ["frooti", "mango drink"], category: "Beverages", unit: "packet", buy: 9, sell: 10, min: 15, pop: 3, qty: [1, 2, 4], supplier: "snacks" },
   { name: "Bisleri Water 1L", aliases: ["paani", "water bottle", "bisleri"], category: "Beverages", unit: "bottle", buy: 17, sell: 20, min: 12, pop: 3, qty: [1, 2], supplier: "snacks" },
 
   // Spices and salt
   { name: "Tata Salt 1kg", aliases: ["namak", "salt", "नमक", "tata namak"], category: "Spices", unit: "packet", buy: 25, sell: 28, min: 10, pop: 4, qty: [1, 1, 2], supplier: "agarwal" },
-  { name: "Haldi Powder 100g", aliases: ["haldi", "turmeric", "हल्दी"], category: "Spices", unit: "packet", buy: 32, sell: 38, min: 6, pop: 2.5, qty: [1], supplier: "sharma" },
-  { name: "Lal Mirch Powder 100g", aliases: ["mirch", "lal mirch", "chilli powder", "मिर्च"], category: "Spices", unit: "packet", buy: 38, sell: 45, min: 6, pop: 2.5, qty: [1], supplier: "sharma" },
-  { name: "Dhaniya Powder 100g", aliases: ["dhaniya", "coriander powder"], category: "Spices", unit: "packet", buy: 28, sell: 34, min: 6, pop: 2, qty: [1], supplier: "sharma" },
-  { name: "Jeera 100g", aliases: ["jeera", "zeera", "cumin"], category: "Spices", unit: "packet", buy: 58, sell: 70, min: 5, pop: 2, qty: [1], supplier: "sharma" },
+  { name: "Haldi Powder 100g", aliases: ["haldi", "turmeric", "हल्दी"], category: "Spices", unit: "packet", buy: 30, sell: 38, min: 6, pop: 2.5, qty: [1], supplier: "sharma" },
+  { name: "Lal Mirch Powder 100g", aliases: ["mirch", "lal mirch", "chilli powder", "मिर्च"], category: "Spices", unit: "packet", buy: 35, sell: 45, min: 6, pop: 2.5, qty: [1], supplier: "sharma" },
+  { name: "Dhaniya Powder 100g", aliases: ["dhaniya", "coriander powder"], category: "Spices", unit: "packet", buy: 26, sell: 34, min: 6, pop: 2, qty: [1], supplier: "sharma" },
+  { name: "Jeera 100g", aliases: ["jeera", "zeera", "cumin"], category: "Spices", unit: "packet", buy: 54, sell: 70, min: 5, pop: 2, qty: [1], supplier: "sharma" },
   { name: "MDH Garam Masala 100g", aliases: ["garam masala", "mdh masala", "masala"], category: "Spices", unit: "packet", buy: 82, sell: 92, min: 4, pop: 1.5, qty: [1], supplier: "agarwal", festive: true },
 
   // Personal care
-  { name: "Colgate Toothpaste 100g", aliases: ["colgate", "toothpaste", "manjan"], category: "Personal Care", unit: "piece", buy: 53, sell: 60, min: 6, pop: 2.5, qty: [1], supplier: "fmcg" },
-  { name: "Lifebuoy Soap 100g", aliases: ["lifebuoy", "sabun", "soap", "साबुन"], category: "Personal Care", unit: "piece", buy: 34, sell: 38, min: 10, pop: 3, qty: [1, 2, 4], supplier: "fmcg" },
+  { name: "Colgate Toothpaste 100g", aliases: ["colgate", "toothpaste", "manjan"], category: "Personal Care", unit: "piece", buy: 52, sell: 60, min: 6, pop: 2.5, qty: [1], supplier: "fmcg" },
+  { name: "Lifebuoy Soap 100g", aliases: ["lifebuoy", "sabun", "soap", "साबुन"], category: "Personal Care", unit: "piece", buy: 33, sell: 38, min: 10, pop: 3, qty: [1, 2, 4], supplier: "fmcg" },
   { name: "Lux Soap 100g", aliases: ["lux"], category: "Personal Care", unit: "piece", buy: 36, sell: 42, min: 6, pop: 1.5, qty: [1, 2], supplier: "fmcg" },
   { name: "Clinic Plus Shampoo Sachet", aliases: ["shampoo", "sachet", "clinic plus"], category: "Personal Care", unit: "piece", buy: 1.6, sell: 2, min: 50, pop: 3, qty: [5, 10], supplier: "fmcg" },
-  { name: "Parachute Coconut Oil 175ml", aliases: ["nariyal tel", "coconut oil", "parachute"], category: "Personal Care", unit: "bottle", buy: 78, sell: 88, min: 4, pop: 1.5, qty: [1], supplier: "fmcg" },
+  { name: "Parachute Coconut Oil 175ml", aliases: ["nariyal tel", "coconut oil", "parachute"], category: "Personal Care", unit: "bottle", buy: 76, sell: 88, min: 4, pop: 1.5, qty: [1], supplier: "fmcg" },
 
   // Household
-  { name: "Surf Excel 1kg", aliases: ["surf", "surf excel", "washing powder", "detergent"], category: "Household", unit: "packet", buy: 126, sell: 140, min: 5, pop: 2.5, qty: [1], supplier: "fmcg", festive: true },
-  { name: "Rin Bar", aliases: ["rin", "kapde dhone ka sabun"], category: "Household", unit: "piece", buy: 18, sell: 20, min: 10, pop: 2.5, qty: [1, 2], supplier: "fmcg" },
-  { name: "Vim Bar", aliases: ["vim", "bartan ka sabun"], category: "Household", unit: "piece", buy: 18, sell: 20, min: 10, pop: 3, qty: [1, 2], supplier: "fmcg" },
-  { name: "Harpic 500ml", aliases: ["harpic", "toilet cleaner"], category: "Household", unit: "bottle", buy: 92, sell: 105, min: 3, pop: 1, qty: [1], supplier: "fmcg", festive: true },
-  { name: "Good Knight Refill", aliases: ["good knight", "machhar wali", "mosquito refill"], category: "Household", unit: "piece", buy: 68, sell: 77, min: 4, pop: 1.5, qty: [1], supplier: "fmcg" },
+  { name: "Surf Excel 1kg", aliases: ["surf", "surf excel", "washing powder", "detergent"], category: "Household", unit: "packet", buy: 120, sell: 140, min: 5, pop: 2.5, qty: [1], supplier: "fmcg", festive: true },
+  { name: "Rin Bar", aliases: ["rin", "kapde dhone ka sabun"], category: "Household", unit: "piece", buy: 17, sell: 20, min: 10, pop: 2.5, qty: [1, 2], supplier: "fmcg" },
+  { name: "Vim Bar", aliases: ["vim", "bartan ka sabun"], category: "Household", unit: "piece", buy: 17, sell: 20, min: 10, pop: 3, qty: [1, 2], supplier: "fmcg" },
+  { name: "Harpic 500ml", aliases: ["harpic", "toilet cleaner"], category: "Household", unit: "bottle", buy: 90, sell: 105, min: 3, pop: 1, qty: [1], supplier: "fmcg", festive: true },
+  { name: "Good Knight Refill", aliases: ["good knight", "machhar wali", "mosquito refill"], category: "Household", unit: "piece", buy: 66, sell: 77, min: 4, pop: 1.5, qty: [1], supplier: "fmcg" },
   { name: "Agarbatti (Cycle)", aliases: ["agarbatti", "incense"], category: "Household", unit: "packet", buy: 42, sell: 50, min: 5, pop: 1.5, qty: [1, 2], supplier: "agarwal", festive: true },
   { name: "Diya (clay, dozen)", aliases: ["diya", "deepak", "diye"], category: "Household", unit: "dozen", buy: 30, sell: 40, min: 0, pop: 0.2, qty: [1, 2], supplier: "agarwal", festive: true },
   { name: "Matchbox (Ship)", aliases: ["machis", "matchbox", "माचिस"], category: "Household", unit: "packet", buy: 9, sell: 10, min: 10, pop: 2, qty: [1], supplier: "agarwal" },
@@ -132,18 +132,25 @@ export const ESSENTIALS = [
 ];
 
 // Money: the drawer and bank on day one, and the shop's fixed monthly payments (rupees).
-export const OPENING_CASH = { drawer: 8000, bank: 36000 };
+export const OPENING_CASH = { drawer: 8000, bank: 12000 };
 export const FIXED_COSTS: { kind: "rent" | "salary" | "electricity"; title: string; amount: number; day: number }[] = [
-  { kind: "rent", title: "Dukaan ka kiraya", amount: 11000, day: 1 },
+  { kind: "rent", title: "Dukaan ka kiraya", amount: 9000, day: 1 },
   { kind: "salary", title: "Helper (Raju) ki salary", amount: 7500, day: 1 },
-  { kind: "electricity", title: "Bijli ka bill", amount: 3200, day: 6 },
+  { kind: "electricity", title: "Bijli ka bill", amount: 2600, day: 6 },
 ];
 /** The owner's weekly take-home for the household, from the drawer on Sunday night. */
-export const OWNER_WEEKLY_WITHDRAWAL = 7000;
+export const OWNER_WEEKLY_WITHDRAWAL = 9000;
 /** A distributor scheme the owner took on a recent delivery: extra cartons that will sit for weeks. */
-export const OVERSTOCK = { product: "Fortune Refined Oil 1L", supplier: "agarwal" as SupplierKey, atLeastDaysAgo: 7, qty: 84 };
-/** A one-off equipment purchase (not a running cost, so not in profit). */
-export const BIG_BUY = { day: "2026-10-12", amount: 18000, note: "Deep freezer (second hand)" };
+export const OVERSTOCK = { product: "Fortune Refined Oil 1L", supplier: "agarwal" as SupplierKey, atLeastDaysAgo: 7, qty: 132 };
+/**
+ * One-off money out of the bank that is neither a shop cost nor the owner's usual weekly take, so
+ * neither profit nor the cash forecast's routine should count it.
+ */
+export const ONE_OFF_PAYMENTS = [
+  { day: "2026-09-21", amount: 50000, note: "Mama ji ka udhaar wapas (dukaan ke maal ke liye liya tha)" },
+  { day: "2026-10-12", amount: 18000, note: "Deep freezer (second hand)" },
+  { day: "2026-11-06", amount: 55000, note: "Dhanteras pe sona (ghar ke liye)" },
+];
 
 // End the demo with these items below their minimum, so the low-stock alert has something to show.
 export const LOW_AT_END = ["Cheeni (loose)", "Fortune Mustard Oil 1L", "Maggi Masala Noodles 70g", "Surf Excel 1kg"];
