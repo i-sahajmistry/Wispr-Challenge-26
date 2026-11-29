@@ -120,7 +120,7 @@ async function Books({ searchParams }: { searchParams: PageProps<"/profit">["sea
 
       <Summary books={books} />
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <ProfitCard books={books} />
         <MoneyCard books={books} />
       </div>

@@ -154,6 +154,12 @@ for (const [text, intent, customer, supplier] of sameNames) {
   check(got.intent === intent && got.customer === customer && (got.supplier ?? null) === supplier, `names "${text}"`, `${got.intent} customer=${got.customer} supplier=${got.supplier}`);
 }
 
+// Undo: a kind of entry the LLM guessed but the owner didn't say is dropped.
+for (const [text, kind] of [["Pichli entry cancel karo", null], ["Pichla bill cancel karo", "sale"], ["Sunita ka aakhri udhaar hatao", "credit"]] as const) {
+  const got = verifyEntry({ ...parseTextWithRules(text, catalog), intent: "undo_entry", entry_kind: "sale" }, text, text, catalog);
+  check(got.entry_kind === kind, `undo kind "${text}"`, `got ${got.entry_kind}`);
+}
+
 // "Haan" / "nahi" to a preview, without the LLM.
 const quick: [string, "confirm" | "cancel" | null][] = [
   ["haan", "confirm"], ["Haan, save karo", "confirm"], ["theek hai", "confirm"], ["ok", "confirm"], ["हाँ", "confirm"],

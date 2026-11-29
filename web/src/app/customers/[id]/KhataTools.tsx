@@ -34,6 +34,8 @@ export function KhataEntryForm({ customerId, name }: { customerId: string; name:
     startTransition(async () => {
       const r = mode === "payment" ? await addPayment(customerId, form) : await addCredit(customerId, form);
       setResult(r);
+      // A success note goes after a few seconds, so it can't sit there contradicting a later change.
+      if (r.ok) setTimeout(() => setResult((now) => (now === r ? null : now)), 5000);
       if (r.ok) setKey((k) => k + 1); // clear the form
     });
   };

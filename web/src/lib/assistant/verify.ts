@@ -110,5 +110,8 @@ export function verifyEntry(intent: Intent, text: string, userText: string, cata
     }
   }
 
-  return { ...intent, intent: name, items, paid_rupees: paid, stock_change, payment_method, min_stock, supplier, days_ago };
+  // "Pichli entry cancel karo" names no kind of entry, but the LLM often guesses one ("sale"), which
+  // would skip a newer payment. Only a kind the owner said (bill, udhaar, payment, maal) counts.
+  const entry_kind = name === "undo_entry" && rules.intent === "undo_entry" ? rules.entry_kind : intent.entry_kind;
+  return { ...intent, intent: name, items, paid_rupees: paid, stock_change, payment_method, min_stock, supplier, days_ago, entry_kind };
 }

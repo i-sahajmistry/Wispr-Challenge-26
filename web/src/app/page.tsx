@@ -50,7 +50,7 @@ export default function Home() {
       </Suspense>
 
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Suspense fallback={<Skeleton className="h-80" />}>
           <DuesCard />
         </Suspense>

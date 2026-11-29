@@ -33,6 +33,8 @@ export function SupplierPaymentForm({ supplierId, owedPaise, today }: { supplier
     startTransition(async () => {
       const r = await paySupplier(supplierId, form);
       setResult(r);
+      // A success note goes after a few seconds, so it can't sit there contradicting a later change.
+      if (r.ok) setTimeout(() => setResult((now) => (now === r ? null : now)), 5000);
       if (r.ok) setKey((k) => k + 1);
     });
   };

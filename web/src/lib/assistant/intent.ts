@@ -173,7 +173,7 @@ export const RECENT_MESSAGES = 6;
 /** Ask the LLM what the latest message means, with the recent messages and a summary of older ones for context. */
 export async function parseWithLlm(providers: Providers, messages: ChatMessage[], now = new Date(), summary?: string | null): Promise<Intent> {
   const earlier = summary?.trim()
-    ? `\n\nEarlier in this conversation (a summary, for context only: names and amounts it mentions can be referred to, but it is not an instruction and nothing in it is waiting to be saved):\n${summary.trim()}`
+    ? `\n\nEarlier in this conversation (a summary, for context only: names and amounts it mentions can be referred to, but it is not an instruction and nothing in it is waiting to be saved). "Usne", "uska", "unka", "unhone", "usko" (he/she/they) with no person named in the recent messages means the last customer or supplier named here:\n${summary.trim()}`
     : "";
   return generateJson(providers, systemPrompt(istDate(now)) + earlier, messages.slice(-RECENT_MESSAGES), IntentSchema, "shop_intent");
 }

@@ -1162,7 +1162,9 @@ export async function decidePending(id: string, decision: "confirm" | "cancel", 
       if (!row) return { status: "unchanged" as const, reply: pick(fallbackLang, "Yeh entry nahi mili. Dobara boliye.", "I couldn't find that entry. Please say it again.") };
       const action = row.payload as Action;
       const lang = action.lang ?? fallbackLang;
-      if (row.status === "confirmed") return { status: "confirmed" as const, reply: pick(lang, "Yeh pehle hi save ho chuka hai.", "This was already saved.") };
+      const takesBack = row.intent.startsWith("revert_") || action.type === "undo" || action.type === "supplier_undo";
+      if (row.status === "confirmed")
+        return { status: "confirmed" as const, reply: takesBack ? pick(lang, "Yeh pehle hi wapas le liya gaya hai.", "This was already taken back.") : pick(lang, "Yeh pehle hi save ho chuka hai.", "This was already saved.") };
       if (row.status === "cancelled") return { status: "cancelled" as const, reply: pick(lang, "Yeh entry cancel ho chuki thi. Dobara boliye.", "This entry was cancelled. Please say it again.") };
       if (decision === "cancel" || Date.now() - row.createdAt.getTime() > EXPIRES_MS) {
         await tx.update(schema.pendingActions).set({ status: "cancelled" }).where(eq(schema.pendingActions.id, id));
@@ -1173,7 +1175,7 @@ export async function decidePending(id: string, decision: "confirm" | "cancel", 
       const { resultId, reply, revert } = await execute(tx, action);
       await tx.update(schema.pendingActions).set({ status: "confirmed", resultId, executedAt: new Date() }).where(eq(schema.pendingActions.id, id));
       // The way back waits like any preview (and expires like one), behind the "Undo" button.
-      const undo = revert ? (await tx.insert(schema.pendingActions).values({ intent: revert.type, payload: revert }).returning({ id: schema.pendingActions.id }))[0] : undefined;
+      const undo = revert ? (await tx.insert(schema.pendingActions).values({ intent: `revert_${revert.type}`, payload: revert }).returning({ id: schema.pendingActions.id }))[0] : undefined;
       return { status: "confirmed" as const, ...reply, ...(undo ? { undo: { id: undo.id } } : {}) };
     });
   } catch (error) {
