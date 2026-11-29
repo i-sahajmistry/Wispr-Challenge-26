@@ -206,7 +206,7 @@ export const shell: Record<string, string> = {
   "Name, category, buying price and selling price are required.": "नाम, श्रेणी, खरीद का दाम और बिक्री का दाम ज़रूरी हैं।",
   "Shop currently showing: {name}": "अभी दिख रही दुकान: {name}",
   "This is demo data or your shop. Starting a new shop removes the old data.": "यह डेमो डेटा है या आपकी दुकान। नई दुकान शुरू करने पर पुराना डेटा हट जाएगा।",
-  "Bring back the demo shop (Gupta Kirana Store)? All current data will be replaced.": "डेमो दुकान (गुप्ता किराना स्टोर) वापस लाएँ? अभी का सारा डेटा बदल जाएगा।",
+  "Bring back the demo shop (Gupta Store)? All current data will be replaced.": "डेमो दुकान (गुप्ता स्टोर) वापस लाएँ? अभी का सारा डेटा बदल जाएगा।",
   "Reload demo shop": "डेमो दुकान फिर से लाएँ",
   "Setup steps": "सेटअप के चरण",
   "Money": "पैसा",

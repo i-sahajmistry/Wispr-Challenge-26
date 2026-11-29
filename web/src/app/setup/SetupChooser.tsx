@@ -70,7 +70,7 @@ export default function SetupChooser(props: Props) {
           type="button"
           disabled={pending}
           onClick={() => {
-            if (props.hasData && !confirm(t("Bring back the demo shop (Gupta Kirana Store)? All current data will be replaced."))) return;
+            if (props.hasData && !confirm(t("Bring back the demo shop (Gupta Store)? All current data will be replaced."))) return;
             start(async () => {
               const r = await loadDemoAction();
               if (!r.ok) return setError(r.error);

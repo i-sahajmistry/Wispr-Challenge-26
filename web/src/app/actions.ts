@@ -157,7 +157,7 @@ export async function onboardAction(input: OnboardInput) {
   return run(async (db) => createShop(db, input));
 }
 
-/** Back to the realistic demo shop (Gupta Kirana Store). */
+/** Back to the realistic demo shop (Gupta Store). */
 export async function loadDemoAction() {
   return run(async (db) => {
     const r = await resetDatabase(db);

@@ -21,7 +21,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000. The first visit creates a local database (PGlite, in `web/.data/`) and opens **shop setup**: five steps (shop, products from a kirana catalogue, suppliers, opening cash and monthly bills), and you can record your first sale straight after. Prefer to look around first? Tap **Try the demo shop** on that screen for Gupta Kirana Store in Lucknow with three months of history (or set `DB_AUTO_SEED=true` to fill an empty database with it automatically). **Shop setup** in the top bar opens a new shop later.
+Open http://localhost:3000. The first visit creates a local database (PGlite, in `web/.data/`) and opens **shop setup**: five steps (shop, products from a kirana catalogue, suppliers, opening cash and monthly bills), and you can record your first sale straight after. Prefer to look around first? Tap **Try the demo shop** on that screen for Gupta Store in Lucknow with three months of history (or set `DB_AUTO_SEED=true` to fill an empty database with it automatically). **Shop setup** in the top bar opens a new shop later.
 
 Without keys the app still works end to end:
 - typed questions and entries are understood by a keyword parser (try "Aaj kya karna chahiye?", "10000 mein kya kharidun?", "Sharma kal 8000 maang raha hai")
