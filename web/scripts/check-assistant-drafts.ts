@@ -31,7 +31,7 @@ async function main() {
   await addCustomer(db, { name: "Mohan Lal", phone: "9811122233" });
   const catalog = await loadCatalog();
 
-  const base = { language: "english" as const, products: [] as string[], customer: null as string | null, period: null, date: null, compare_to: null, items: [] as unknown[], amount_rupees: null, paid_rupees: null, payment_method: null, supplier: null, phone: null, stock_change: null, scenario: null, percent: null, new_name: null, min_stock: null, entry_kind: null, days_ago: null, due_in_days: null, expense_category: null, note: null };
+  const base = { language: "english" as const, products: [] as string[], customer: null as string | null, period: null, date: null, compare_to: null, items: [] as unknown[], amount_rupees: null, paid_rupees: null, payment_method: null, supplier: null, phone: null, stock_change: null, scenario: null, percent: null, new_name: null, min_stock: null, entry_kind: null, days_ago: null, due_in_days: null, expense_category: null, note: null, payments: [] };
   const item = (name: string, quantity: number | null, extra = {}) => ({ name, quantity, unit: null, price_rupees: null, cost_rupees: null, total_rupees: null, ...extra });
   const run = (i: Record<string, unknown> & { intent: string }, text = "") => draftEntry({ ...base, ...i } as never, catalog, text);
   const replyOf = (d: Awaited<ReturnType<typeof run>>) => ("reply" in d ? d.reply : d.preview);
@@ -104,6 +104,50 @@ async function main() {
   } catch (e) {
     ok(false, "saving finished", e instanceof Error ? e.message : e);
   }
+
+  // Bulk: several customers settle in one message. All saved together, all taken back together.
+  console.log("several customers paying back at once");
+  const owing = async (name: string) => Number(((await db.execute(sql`select coalesce(sum(l.amount_paise),0) b from customer_ledger l join customers c on c.id = l.customer_id where c.name = ${name}`)) as unknown as { rows: { b: string }[] }).rows[0].b);
+  const sun = (await db.select().from(schema.customers).where(sql`name = 'Sunita Verma'`))[0];
+  const moh = (await db.select().from(schema.customers).where(sql`name = 'Mohan Lal'`))[0];
+  const { recordCredit } = await import("../src/lib/services/customers");
+  await recordCredit(db, { customerId: sun.id, amountPaise: 50000 });
+  await recordCredit(db, { customerId: moh.id, amountPaise: 30000 });
+  const bulk = (payments: { customer: string; amount_rupees: number | null; payment_method?: "cash" | "upi" | null }[], text: string) =>
+    draftEntry({ ...base, intent: "record_payment", payments: payments.map((p) => ({ payment_method: null, ...p })) } as never, catalog, text);
+  const noAmount = await bulk([{ customer: "Sunita Verma", amount_rupees: null }, { customer: "Mohan Lal", amount_rupees: 100 }], "Sunita aur Mohan ne diye");
+  ok("reply" in noAmount && /How much did Sunita Verma pay/.test(noAmount.reply.reply), "no amount and no 'paid everything' words: asks instead of settling", replyOf(noAmount));
+  const ghost = await bulk([{ customer: "Sunita Verma", amount_rupees: 100 }, { customer: "Zzyzx", amount_rupees: 50 }], "Sunita ne 100 aur Zzyzx ne 50 diye");
+  ok("reply" in ghost && /No account found/.test(ghost.reply.reply), "an unknown name stops the whole entry", replyOf(ghost));
+  const [sunBefore, mohBefore] = [await owing("Sunita Verma"), await owing("Mohan Lal")];
+  const draft2 = await bulk([{ customer: "Sunita Verma", amount_rupees: 200 }, { customer: "Mohan Lal", amount_rupees: null }], "Sunita ne 200 aur Mohan ne poora udhaar chuka diya");
+  ok("action" in draft2 && draft2.action.type === "payments" && draft2.action.lines.length === 2 && draft2.action.lines[0].amountPaise === 20000 && draft2.action.lines[1].amountPaise === mohBefore, "one preview for both: ₹200, and Mohan's whole balance", replyOf(draft2));
+  const rows = ("preview" in draft2 ? draft2.preview.card?.rows : []) ?? [];
+  ok(rows.length === 3 && /cleared/.test(rows[1].value) && /Total/.test(rows[2].label), "the card lists each customer, who is cleared, and the total", rows);
+  const settled = await saveIt(draft2);
+  ok(settled.status === "confirmed" && /received from 2 customers/.test(settled.reply), "both save together", settled.reply);
+  ok((await owing("Sunita Verma")) === sunBefore - 20000 && (await owing("Mohan Lal")) === 0, "Sunita's balance drops by ₹200; Mohan is cleared");
+  ok(!!settled.undo, "one undo covers both");
+  const back = await within(decidePending(settled.undo!.id, "confirm", "english"));
+  ok(back.status === "confirmed" && (await owing("Sunita Verma")) === sunBefore && (await owing("Mohan Lal")) === mohBefore, "taking them back restores both balances", back.reply);
+  const advance = await bulk([{ customer: "Sunita Verma", amount_rupees: sunBefore / 100 + 100 }, { customer: "Mohan Lal", amount_rupees: 100 }], `Sunita ne ${sunBefore / 100 + 100} aur Mohan ne 100 diye`);
+  ok("action" in advance && advance.action.type === "payments" && advance.action.lines[0].allowAdvance && /advance/.test(replyOf(advance).reply), "paying more than owed is flagged as advance", replyOf(advance));
+
+  // The owner's own withdrawals, and "one more thing" said in the same breath.
+  console.log("withdrawal and follow-ups");
+  const drawer = async () => Number(((await db.execute(sql`select coalesce(sum(amount_paise),0) v from cash_entries where account = 'cash'`)) as unknown as { rows: { v: string }[] }).rows[0].v);
+  const none = await run({ intent: "record_withdrawal" });
+  ok("reply" in none && /How much did you take out/.test(none.reply.reply), "no amount: asks how much");
+  const w = await run({ intent: "record_withdrawal", amount_rupees: 500, payment_method: "cash" });
+  ok("action" in w && w.action.type === "withdrawal" && w.action.account === "cash" && w.action.amountPaise === 50000, "₹500 from the drawer → a preview", replyOf(w));
+  const wb = await run({ intent: "record_withdrawal", amount_rupees: 700, payment_method: "upi" });
+  ok("action" in wb && wb.action.type === "withdrawal" && wb.action.account === "bank", "UPI means the bank account");
+  const drawerBefore = await drawer();
+  const taken = await saveIt(w);
+  ok(taken.status === "confirmed" && /taken out/.test(taken.reply) && (await drawer()) === drawerBefore - 50000, "saving lowers the drawer by exactly ₹500", taken.reply);
+  if (!("action" in w)) throw new Error("no draft");
+  const chained = await within(decidePending(await savePending({ ...w.action, then: "Mohan Lal ne 300 diye" }), "confirm", "english"));
+  ok(/Next: "Mohan Lal ne 300 diye"/.test(chained.reply) && !!chained.options?.some((o) => o.say === "Mohan Lal ne 300 diye"), "the second entry said in the same breath is offered once the first is saved", chained.reply);
 
   console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED");
   process.exit(failed ? 1 : 0);

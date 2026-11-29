@@ -3,8 +3,9 @@ import { answer, pick, type Lang } from "@/lib/assistant/answer";
 import { WRITE_INTENTS, decidePending, draftEntry, pendingIntent, savePending } from "@/lib/assistant/entries";
 import { RECENT_MESSAGES, parseTextWithRules, parseWithLlm, quickAnswer, soundsLikeYes, summarizeConversation, type Intent } from "@/lib/assistant/intent";
 import { adviseFromData, shopContext } from "@/lib/assistant/context";
-import { loadCatalog } from "@/lib/assistant/resolve";
-import { verifyEntry } from "@/lib/assistant/verify";
+import { findMentions, loadCatalog } from "@/lib/assistant/resolve";
+import { splitOperations } from "@/lib/assistant/compound";
+import { stockBought, verifyEntry } from "@/lib/assistant/verify";
 import { makeT } from "@/lib/i18n/core";
 import { MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS } from "@/lib/limits";
 import { KEY_REJECTED_MESSAGE, isKeyRejected, isLlmRateLimited } from "@/lib/llm";
@@ -43,8 +44,17 @@ export async function POST(request: Request) {
   const t = makeT(locale);
   // "hinglish" is the internal name for a Hindi reply (written in Devanagari).
   const lang: Lang = locale === "hi" ? "hinglish" : "english";
-  const last = messages[messages.length - 1];
+  let last = messages[messages.length - 1];
   if (last.role !== "user") return Response.json({ error: t("The last message must be yours.") }, { status: 400 });
+
+  // Forgiving a customer's udhaar is not something the books can record yet; saying so beats writing new credit by mistake.
+  if (/\b(maaf|maf|waive\w*|write ?off|bad debt)\b/i.test(last.content) && /\b(udhaa?r|credit|baaki|khata|khaata)\b/i.test(last.content)) {
+    return Response.json({
+      reply: pick(lang, "उधार माफ़ करना अभी वॉइस से नहीं हो सकता, ताकि गलती से खाता न बिगड़े। अगर ग्राहक ने पैसे दिए हैं तो बोलिए: 'सुनीता ने 300 दिए'। माफ़ करने के लिए खाते में जाकर रकम घटाइए।", "Forgiving udhaar can't be done by voice yet, so the books are never changed by mistake. If the customer paid, say: 'Sunita ne 300 diye'. To forgive an amount, open the customer's ledger."),
+      parser: "rules",
+      ms: 0,
+    });
+  }
 
   const started = Date.now();
   const timing = () => ({ ms: Date.now() - started });
@@ -71,6 +81,19 @@ export async function POST(request: Request) {
   const providers = providersFor(request);
   // The shop's own data goes to the model with every message: names to recognise, stock and prices to suggest from.
   const [catalog, context] = await Promise.all([loadCatalog(), providers.llm !== "demo" ? shopContext() : Promise.resolve("")]);
+
+  // Several entries in one message: handle the first now, offer the rest once it is saved (never silently drop one).
+  let rest: string[] = [];
+  if (!pendingId) {
+    const ops = splitOperations(last.content, catalog);
+    if (ops.length > 1) {
+      rest = ops.slice(1);
+      last = { ...last, content: ops[0] };
+      messages[messages.length - 1] = last;
+    }
+  }
+  const thenText = rest.join(" aur ");
+  const later = (reply: string) => (rest.length ? `${reply} ${pick(lang, `(फिर: "${thenText}")`, `(Then: "${thenText}")`)}` : reply);
 
   // Messages older than the recent window are folded into the running summary, alongside the
   // intent call so the reply isn't slower. The browser sends the summary back next time.
@@ -103,12 +126,18 @@ export async function POST(request: Request) {
     intent = parseTextWithRules(last.content, catalog);
   }
   intent = { ...intent, language: lang }; // the reply language is the visitor's choice, not guessed from what they said
+  // "Sharma ka kitna baaki hai?" with Sharma a supplier: what the shop owes them, not the list of customers who owe.
+  if (intent.intent === "check_balance" || intent.intent === "pending_udhar" || intent.intent === "bills_due") {
+    const sup = findMentions(last.content, catalog.suppliers)[0];
+    if (sup && !findMentions(last.content, catalog.customers).length) intent = { ...intent, intent: "check_balance", customer: sup.entry.name };
+  }
 
   // "Yes, add oil too" can come back as "confirm" with items: it's a change to the waiting entry.
   if (intent.intent === "confirm" && pendingId && intent.items.length) {
     const kind = await pendingIntent(pendingId);
     if (kind) intent = { ...intent, intent: kind };
   }
+  intent = stockBought(intent, last.content, catalog); // "I purchased cheeni" is stock in, not a purchase plan
   if (WRITE_INTENTS.has(intent.intent)) {
     const userText = messages.filter((m) => m.role === "user").map((m) => m.content).join(" \n ");
     intent = verifyEntry(intent, last.content, userText, catalog);
@@ -129,9 +158,9 @@ export async function POST(request: Request) {
       const replaced = pendingId ?? undefined;
       if (pendingId) await decidePending(pendingId, "cancel", lang).catch(() => undefined);
       const draft = await draftEntry(intent, catalog, last.content, customerId);
-      if ("reply" in draft) return json({ ...draft.reply, replaced, intent, parser, ...timing() });
-      const id = await savePending(draft.action);
-      return json({ ...draft.preview, pending: { id }, replaced, intent, parser, ...timing() });
+      if ("reply" in draft) return json({ ...draft.reply, reply: later(draft.reply.reply), replaced, intent, parser, ...timing() });
+      const id = await savePending(rest.length ? { ...draft.action, then: thenText } : draft.action);
+      return json({ ...draft.preview, reply: later(draft.preview.reply), pending: { id }, replaced, intent, parser, ...timing() });
     }
     if (intent.intent === "advice") {
       // An open question: answered by the model, from this shop's data only.

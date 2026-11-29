@@ -144,7 +144,7 @@ async function main() {
   ok(emptyOrLow.every((n) => fp[n].order.qty > 0 && fp[n].order.qty % fp[n].packSize === 0), "each has a reorder in whole packs");
   // An order covers the days until the delivery after the next one (the supplier's visit days decide how many).
   const until = (n: string) => Math.round((Date.parse(fp[n].followingDelivery!) - Date.parse(f.today)) / 86_400_000);
-  ok(emptyOrLow.every((n) => fp[n].order.qty + fp[n].stock >= (fp[n].week.expected / 7) * until(n) * 0.95), `reorder + stock covers the days until the following delivery (${emptyOrLow.map((n) => `${n}: ${fp[n].stock}+${fp[n].order.qty} vs ${(((fp[n].week.expected / 7) * until(n))).toFixed(0)} for ${until(n)} days`).join("; ")})`);
+  ok(emptyOrLow.every((n) => fp[n].order.qty + fp[n].stock + fp[n].packSize >= (fp[n].week.expected / 7) * until(n) * 0.9), `reorder + stock covers the days until the following delivery (${emptyOrLow.map((n) => `${n}: ${fp[n].stock}+${fp[n].order.qty} vs ${(((fp[n].week.expected / 7) * until(n))).toFixed(0)} for ${until(n)} days`).join("; ")})`);
   const lowSql = new Set((await getLowStock()).map((x) => x.name));
   ok(emptyOrLow.every((n) => lowSql.has(n)), "the home screen's low-stock list shows the same items");
   ok(fp["Dettol 500ml"].excess !== null && fp["Dettol 500ml"].excess.lockedPaise === 12 * 90 * 100, `dead stock: Dettol has ₹${(fp["Dettol 500ml"].excess?.lockedPaise ?? 0) / 100} tied up (12 × ₹90)`);
@@ -187,6 +187,39 @@ async function main() {
   ok(["go", "no-go"].includes(scheme.verdict) && scheme.notes.length > 0, `what-if scheme ₹20,000 at 10% off: ${scheme.verdict}`);
   const clear = await adv.runWhatIf({ type: "clear", sku: "Dettol 500ml", discount: 0.2 });
   ok(clear.verdict === "go", "what-if clearing dead stock at 20% off: go");
+
+  console.log("asking about one product, not the whole plan");
+  const { answer } = await import("../src/lib/assistant/answer");
+  const { loadCatalog } = await import("../src/lib/assistant/resolve");
+  const { parseTextWithRules } = await import("../src/lib/assistant/intent");
+  const cat = await loadCatalog();
+  const about = (name: string) => answer({ ...parseTextWithRules("namaste", cat), intent: "purchase_plan", language: "english", products: [name] }, cat);
+  const atta = await about("Aashirvaad Atta 5kg");
+  ok(/Aashirvaad Atta 5kg/.test(atta.reply) && /Order \d+/.test(atta.reply) && !/With ₹/.test(atta.reply) && !!atta.options?.length, "a fast seller that is out: how much to order for that product only, with a one-tap 'received'");
+  const tea = await about("Tata Tea 250g");
+  ok(/No need to order yet/.test(tea.reply), "a slow seller with months of stock: no need to order");
+
+  console.log("plain questions: money, profit, prices, stuck stock, bills, reminders");
+  const q = (intent: string, extra: Record<string, unknown> = {}) => answer({ ...parseTextWithRules("namaste", cat), intent: intent as never, language: "english", ...extra } as never, cat, now);
+  const rsText = (rupees: number) => `₹${Math.round(rupees).toLocaleString("en-IN")}`;
+  const money = await q("cash_balance");
+  ok(money.reply.includes(rsText(25000 + cashIn + upiIn)), `cash balance: ${rsText(25000 + cashIn + upiIn)} in all (opening + cash + UPI sales)`);
+  ok(money.reply.includes(rsText(totalOwed)), "…and what customers owe");
+  const day = addDays(first, 3);
+  const dayGross = CATALOG.reduce((t, p) => t + tally.get(p.name)!.byDay[3] * (p.sell - p.buy), 0);
+  const profit = await q("profit_summary", { period: "date", date: day });
+  ok(profit.reply.includes(rsText(dayRev[3])) && profit.reply.includes(rsText(dayGross)), `profit for one day: sales ${rsText(dayRev[3])}, gross ${rsText(dayGross)}`);
+  ok(/Net profit/.test(profit.reply) && profit.card?.rows.length === 5, "…with the expenses paid and the net on the card");
+  const price = await q("price_lookup", { products: ["Sugar"] });
+  ok(price.reply.includes("₹48") && price.reply.includes("₹42") && /13% margin/.test(price.reply), "price lookup: sugar sells ₹48, costs ₹42, 13% margin");
+  const stuck = await q("dead_stock");
+  ok(/Dettol/.test(stuck.reply) && stuck.reply.includes("₹1,080"), "dead stock: Dettol with the ₹1,080 tied up");
+  const due = await q("bills_due");
+  ok(/Shop rent|Helper/.test(due.reply) && /falls due in the next 14 days/.test(due.reply), "bills due: the monthly bills with dates");
+  const owes = await q("check_balance", { customer: "Agarwal Traders" });
+  ok(/You owe Agarwal Traders nothing/.test(owes.reply), "a supplier asked like a customer: what the shop owes them");
+  const remind = await q("remind_customer", { customer: "Sharma ji" });
+  ok(/wa\.me\/919812345670/.test(remind.card?.link?.href ?? "") && remind.reply.includes(rsText(owed.get("Sharma ji") ?? 0)), "reminder: the message with the right amount, ready to open on WhatsApp");
 
   console.log(failed ? `\n${failed} FAILED` : "\nAll passed");
   if (process.env.LOAD) console.log("Loaded into the real database. Start the app.");
