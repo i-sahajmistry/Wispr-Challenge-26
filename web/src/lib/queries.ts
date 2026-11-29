@@ -357,8 +357,15 @@ export async function getExampleNames() {
     order by (select coalesce(sum(i.quantity), 0) from sale_items i where i.product_id = p.id) desc, p.name limit 2`);
   const owing = await rows<{ name: string }>(sql`
     select c.name from customers c order by coalesce((select sum(amount_paise) from customer_ledger l where l.customer_id = c.id), 0) desc, c.name limit 2`);
+  const supplier = await rows<{ name: string }>(sql`select name from suppliers order by name limit 1`);
   const short = (s: string) => s.split(/\s+/).slice(0, 2).join(" ");
-  return { product: short(top[0]?.name ?? "chawal"), product2: short(top[1]?.name ?? top[0]?.name ?? "doodh"), customer: short(owing[0]?.name ?? "Ramesh"), customer2: short(owing[1]?.name ?? owing[0]?.name ?? "Suresh") };
+  return {
+    product: short(top[0]?.name ?? "chawal"),
+    product2: short(top[1]?.name ?? top[0]?.name ?? "doodh"),
+    customer: short(owing[0]?.name ?? "Ramesh"),
+    customer2: short(owing[1]?.name ?? owing[0]?.name ?? "Suresh"),
+    supplier: (supplier[0]?.name ?? "Sharma").split(/\s+/)[0],
+  };
 }
 export type ExampleNames = Awaited<ReturnType<typeof getExampleNames>>;
 

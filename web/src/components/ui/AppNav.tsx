@@ -7,8 +7,8 @@ import LanguageSwitch from "@/components/ui/LanguageSwitch";
 import { useI18n } from "@/lib/i18n/client";
 import { FOOTER, MAIN, MORE, TABS, isActive } from "@/components/ui/nav";
 
-/** Desktop: a short sidebar (six screens + setup/help). Phones: a bottom tab bar (four daily tasks + More). */
-export function Sidebar({ storeName }: { storeName: React.ReactNode }) {
+/** Desktop: a short sidebar (survival score, six screens + setup/help). Phones: a bottom tab bar (four daily tasks + More). */
+export function Sidebar({ storeName, score }: { storeName: React.ReactNode; score?: React.ReactNode }) {
   const path = usePathname();
   const { t } = useI18n();
   return (
@@ -25,6 +25,7 @@ export function Sidebar({ storeName }: { storeName: React.ReactNode }) {
       <div className="mb-4">
         <LanguageSwitch dark />
       </div>
+      {score}
       <nav aria-label={t("Main menu")} className="flex flex-col gap-1">
         {MAIN.map((i) => (
           <SideLink key={i.href} item={i} path={path} label={t(i.label)} />

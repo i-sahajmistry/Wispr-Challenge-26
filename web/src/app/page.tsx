@@ -1,22 +1,12 @@
 import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import {
-  AlertIcon,
-  BoxIcon,
-  CartIcon,
-  ChartIcon,
-  ClockIcon,
-  ReceiptIcon,
-  TruckIcon,
-  UsersIcon,
-  WalletIcon,
-} from "@/components/ui/icons";
+import { AlertIcon, CartIcon, ChartIcon, ClockIcon, ReceiptIcon, TruckIcon, UsersIcon, WalletIcon } from "@/components/ui/icons";
 import Briefing from "@/components/engine/Briefing";
 import VoiceChat from "@/components/VoiceChat";
 import { voiceProviders } from "@/lib/voiceProviders";
 import { Badge, Card, CardHeader, Skeleton, StatCard } from "@/components/ui/kit";
-import { formatDate, formatINR, formatQty, formatRs, formatWhen, formatWeekday, PAYMENT_LABEL } from "@/lib/format";
+import { formatDate, formatINR, formatQty, formatRs, formatWhen, PAYMENT_LABEL } from "@/lib/format";
 import { getI18n } from "@/lib/i18n/server";
 import type { T } from "@/lib/i18n/core";
 import { getCashPosition, getPeriodBooks } from "@/lib/engine/books";
@@ -24,21 +14,15 @@ import { examplesFor } from "@/lib/examples";
 import { getExampleNames, getLowStock, getRecentActivity, type Activity } from "@/lib/queries";
 import { addDays, istDate } from "@/lib/time";
 
-// i18n keys: titles and subtitles below are translated at render (see lib/i18n/hi/shell.ts).
-const ACTIONS = [
-  { href: "/sell", title: "Record a Sale", subtitle: "Make a new bill", icon: CartIcon, tone: "bg-brand-soft text-brand-dark" },
-  { href: "/inventory", title: "Inventory", subtitle: "Shortfalls, dead stock and reordering", icon: BoxIcon, tone: "bg-info-soft text-sky-800" },
-  { href: "/customers", title: "Customer Credit", subtitle: "Who owes how much", icon: UsersIcon, tone: "bg-warn-soft text-warn" },
-  { href: "/expenses", title: "Expenses", subtitle: "Rent, bills and supplier payments", icon: ReceiptIcon, tone: "bg-violet-100 text-violet-800" },
-  { href: "/reports", title: "Reports", subtitle: "Profit, forecast and what to buy", icon: ChartIcon, tone: "bg-brand-soft text-brand-dark" },
-];
 
 export default function Home() {
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8">
-      <Suspense fallback={null}>
-        <Header />
-      </Suspense>
+      <h1 className="sr-only">
+        <Suspense fallback="Dukaan CFO">
+          <HomeTitle />
+        </Suspense>
+      </h1>
 
       <Suspense fallback={<Skeleton className="h-56" />}>
         <VoiceHero />
@@ -65,10 +49,6 @@ export default function Home() {
         <Briefing />
       </Suspense>
 
-      <Suspense fallback={<Skeleton className="h-64" />}>
-        <Actions />
-      </Suspense>
-
       <div className="grid gap-6 lg:grid-cols-2">
         <Suspense fallback={<Skeleton className="h-80" />}>
           <DuesCard />
@@ -84,46 +64,10 @@ export default function Home() {
   );
 }
 
-async function Header() {
-  await connection();
-  const { t, locale } = await getI18n();
-  const now = new Date();
-  return (
-    <div className="flex flex-wrap items-end justify-between gap-2">
-      <div>
-        <h1 className="text-[28px] font-bold leading-tight sm:text-[32px]">{t("Welcome")} 👋</h1>
-        <p className="text-lg text-muted">{t("Your shop's books, made simple.")}</p>
-      </div>
-      <p className="flex items-center gap-2 rounded-xl border border-line bg-card px-4 py-2 text-base font-medium text-muted">
-        <ClockIcon size={20} />
-        {formatWeekday(now, locale)}, {formatDate(now, locale)}
-      </p>
-    </div>
-  );
-}
-
-async function Actions() {
+async function HomeTitle() {
   await connection();
   const { t } = await getI18n();
-  return (
-    <section aria-label={t("What do you want to do?")} className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      {ACTIONS.map((a) => (
-        <Link
-          key={a.href}
-          href={a.href}
-          className="flex min-h-[140px] flex-col justify-between gap-4 rounded-2xl border border-line bg-card p-6 shadow-sm transition hover:-translate-y-0.5 hover:border-brand hover:shadow-md"
-        >
-          <span className={`flex h-14 w-14 items-center justify-center rounded-2xl ${a.tone}`}>
-            <a.icon size={32} />
-          </span>
-          <span>
-            <span className="block text-xl font-bold">{t(a.title)}</span>
-            <span className="block text-base text-muted">{t(a.subtitle)}</span>
-          </span>
-        </Link>
-      ))}
-    </section>
-  );
+  return <>{t("Home")}</>;
 }
 
 async function VoiceHero() {

@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { getLocale } from "@/lib/i18n/server";
@@ -161,9 +162,17 @@ const band = (s: Sim) => ({ p10: s.days.map((d) => Math.round(rupees(d.p10))), p
 
 const PRIORITY: Record<string, Action["priority"]> = { crunch: "high", pay: "high", collect: "medium", restock: "medium", overstock: "opportunity", expiry: "opportunity" };
 
+/** One engine run per request, shared by the briefing and the survival score in the menu. */
+const lookNow = cache(() => look());
+
+/** The survival score alone (the menu shows it on every screen). */
+export async function getScore(): Promise<Score> {
+  return (await lookNow()).score;
+}
+
 export async function getBriefing(language?: "en" | "hi"): Promise<Briefing> {
   const lang = language ?? (await getLocale());
-  const x = await look();
+  const x = await lookNow();
   const demand15 = demandFor(x.shop, 15);
   const cash15 = projectCash(cashInputFor(x.shop, demand15, 15));
   const actions = buildActions({ today: x.shop.today, demand: demand15, cash: cash15, customers: x.shop.customers, bills: x.shop.payables.bills.map((b) => ({ supplier: b.supplier, dueOn: b.dueOn, owedPaise: b.owedPaise })) });

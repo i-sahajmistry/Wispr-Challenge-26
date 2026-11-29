@@ -41,6 +41,11 @@ async function Expenses() {
   const max = Math.max(...breakdown.map((b) => b.totalPaise), 1);
   // Supplier bills collapse to one row per supplier (the payment settles the oldest first).
   const suppliers = [...payables.bills.reduce((m, b) => m.set(b.supplierId, { id: b.supplierId, name: b.supplier, owed: (m.get(b.supplierId)?.owed ?? 0) + b.owedPaise, due: [m.get(b.supplierId)?.due, b.dueOn].filter(Boolean).sort()[0]! }), new Map<string, { id: string; name: string; owed: number; due: string }>()).values()].sort((a, b) => a.due.localeCompare(b.due));
+  // Monthly bills and supplier dues in one list, soonest due first.
+  const bills = [
+    ...fixed.map((f) => ({ kind: "bill" as const, id: f.id, name: f.title, owed: f.amountPaise, due: f.nextDueOn })),
+    ...suppliers.map((x) => ({ kind: "supplier" as const, id: x.id, name: x.name, owed: x.owed, due: x.due })),
+  ].sort((a, b) => a.due.localeCompare(b.due) || b.owed - a.owed);
 
   return (
     <>
@@ -56,30 +61,21 @@ async function Expenses() {
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader icon={<AlertIcon size={24} className="text-warn-mark" />} title={t("Bills to pay")} />
-          {fixed.length === 0 && suppliers.length === 0 ? (
+          {bills.length === 0 ? (
             <EmptyState title={t("No bills yet. Fixed costs from setup and supplier bills from goods received show up here.")} />
           ) : (
             <ul className="divide-y divide-line">
-              {fixed.map((f) => (
-                <li key={f.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+              {bills.map((b) => (
+                <li key={`${b.kind}-${b.id}`} className="flex flex-wrap items-center justify-between gap-3 py-3">
                   <div className="min-w-0">
-                    <p className="font-semibold">{t(f.title)}</p>
-                    <p className={`text-base ${f.nextDueOn < today ? "font-semibold text-danger" : "text-muted"}`}>
-                      {f.nextDueOn < today ? t("Overdue since {date}", { date: formatDate(noon(f.nextDueOn), locale) }) : t("Due {date}", { date: formatDate(noon(f.nextDueOn), locale) })}
+                    <p className="font-semibold">
+                      {b.kind === "bill" ? t(b.name) : b.name} {b.kind === "supplier" && <Badge tone="blue">{t("Supplier")}</Badge>}
+                    </p>
+                    <p className={`text-base ${b.due < today ? "font-semibold text-danger" : "text-muted"}`}>
+                      {b.due < today ? t("Overdue since {date}", { date: formatDate(noon(b.due), locale) }) : t("Due {date}", { date: formatDate(noon(b.due), locale) })}
                     </p>
                   </div>
-                  <div className="flex items-center gap-3"><b className="num text-lg">{formatRs(f.amountPaise)}</b><PayButton kind="bill" id={f.id} owedPaise={f.amountPaise} /></div>
-                </li>
-              ))}
-              {suppliers.map((s) => (
-                <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                  <div className="min-w-0">
-                    <p className="font-semibold">{s.name} <Badge tone="blue">{t("Supplier")}</Badge></p>
-                    <p className={`text-base ${s.due < today ? "font-semibold text-danger" : "text-muted"}`}>
-                      {s.due < today ? t("Overdue since {date}", { date: formatDate(noon(s.due), locale) }) : t("Due {date}", { date: formatDate(noon(s.due), locale) })}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3"><b className="num text-lg">{formatRs(s.owed)}</b><PayButton kind="supplier" id={s.id} owedPaise={s.owed} /></div>
+                  <div className="flex items-center gap-3"><b className="num text-lg">{formatRs(b.owed)}</b><PayButton kind={b.kind} id={b.id} owedPaise={b.owed} /></div>
                 </li>
               ))}
             </ul>

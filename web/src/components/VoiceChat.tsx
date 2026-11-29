@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { canSpeak, speak, stopSpeaking, unlockAudio, warmUpVoices } from "@/components/speak";
-import { MicIcon } from "@/components/ui/icons";
+import { HelpIcon, MicIcon, MuteIcon, StopIcon, VolumeIcon } from "@/components/ui/icons";
 import { useSarvamKey } from "@/components/useSarvamKey";
 import { useVoiceInput } from "@/components/useVoiceInput";
 import { useVoiceSettings } from "@/components/voiceSettings";
@@ -85,7 +85,7 @@ export default function VoiceChat({
   embedded?: boolean;
 }) {
   const { t, locale } = useI18n();
-  const [saved] = useVoiceSettings();
+  const [saved, setVoice] = useVoiceSettings();
   // Speech in and out follows the app-wide language (the switch in the sidebar / top bar).
   const lang = locale === "hi" ? "hi-IN" : "en-IN";
   const settings = useMemo(() => ({ ...saved, lang }) as typeof saved, [saved, lang]);
@@ -119,6 +119,16 @@ export default function VoiceChat({
   const sarvam = useSarvamKey();
   const chatRef = useRef<HTMLElement>(null);
   const started = useRef(false);
+  // On Home, once the mic box scrolls out of view a slim copy of its controls sticks to the top.
+  const panelRef = useRef<HTMLElement>(null);
+  const [docked, setDocked] = useState(false);
+  useEffect(() => {
+    const el = panelRef.current;
+    if (!embedded || !el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(([e]) => setDocked(!e.isIntersecting && e.boundingClientRect.top < 0), { threshold: 0 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [embedded]);
 
   useEffect(() => warmUpVoices(), []);
 
@@ -319,10 +329,14 @@ export default function VoiceChat({
             : messages.length
               ? t("Paused. Tap the mic to continue.")
               : t("Tap and speak");
-  /** The one tap: starts the conversation, and pauses it when tapped again. */
+  /**
+   * The mic: while it records, a tap finishes the sentence; otherwise it cuts off any reply being
+   * read out and listens for the next command straight away. Stop (below) ends the conversation.
+   */
   const tapMic = () => {
     unlockAudio();
-    if (session) return pause();
+    if (recording) return voice.stop();
+    if (voice.state === "processing") return;
     turn.current++;
     quiet.current = 0;
     recorded.current = false;
@@ -332,51 +346,89 @@ export default function VoiceChat({
     setSessionOn(true);
     voice.start();
   };
+  /** Stop: silence the reply and stop listening. */
+  const stopAll = () => {
+    unlockAudio();
+    pause();
+  };
+  /** Mute: replies are shown but not read out (until unmuted). Muting also cuts off the current reply. */
+  const toggleMute = () => {
+    unlockAudio();
+    if (settings.readAloud) {
+      stopSpeaking();
+      setSpeaking(false);
+    }
+    setVoice({ readAloud: !settings.readAloud });
+  };
+  const canStop = session || speaking || recording;
   const suggestions = (task === "sale" ? examples?.sale : examples?.ask) ?? [];
 
+  const micLabel = recording ? t("Done speaking") : speaking ? t("Interrupt and speak") : t("Tap and speak");
+  const micTone = recording ? "bg-danger shadow-red-900/25" : "bg-brand shadow-emerald-900/25 hover:bg-brand-dark";
+  const controls = (compact: boolean) => {
+    const size = compact ? "h-11 w-11" : "min-h-12 px-4";
+    return (
+      <div className="flex shrink-0 items-center gap-2">
+        <button
+          type="button"
+          onClick={stopAll}
+          disabled={!canStop}
+          aria-label={t("Stop")}
+          title={t("Stop")}
+          className={`flex ${size} items-center justify-center gap-2 rounded-full border border-line bg-card text-base font-semibold text-ink hover:border-danger hover:text-danger disabled:opacity-40 disabled:hover:border-line disabled:hover:text-ink`}
+        >
+          <StopIcon size={20} />
+          {!compact && t("Stop")}
+        </button>
+        <button
+          type="button"
+          onClick={toggleMute}
+          aria-pressed={!settings.readAloud}
+          aria-label={settings.readAloud ? t("Mute replies") : t("Unmute replies")}
+          title={settings.readAloud ? t("Mute replies") : t("Unmute replies")}
+          className={`flex ${size} items-center justify-center gap-2 rounded-full border text-base font-semibold ${settings.readAloud ? "border-line bg-card text-ink hover:border-brand" : "border-warn-mark bg-warn-soft text-warn"}`}
+        >
+          {settings.readAloud ? <VolumeIcon size={20} /> : <MuteIcon size={20} />}
+          {!compact && (settings.readAloud ? t("Mute") : t("Muted"))}
+        </button>
+        <Link
+          href="/help#voice"
+          aria-label={t("What can I say?")}
+          title={t("What can I say?")}
+          className={`flex ${size} items-center justify-center gap-2 rounded-full border border-line bg-card text-base font-semibold text-ink hover:border-brand`}
+        >
+          <HelpIcon size={20} />
+          {!compact && t("Help")}
+        </Link>
+      </div>
+    );
+  };
+
   const micPanel = (
-    <section className="flex flex-col gap-2 rounded-3xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-white to-emerald-50 p-4 shadow-sm sm:p-6">
-      <div className="flex items-center gap-4">
+    <section ref={panelRef} className="flex flex-col gap-3 rounded-3xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-white to-emerald-50 p-4 shadow-sm sm:p-6">
+      <div className="flex flex-wrap items-center gap-4">
         <button
           type="button"
           onClick={tapMic}
-          aria-pressed={session}
-          aria-label={session ? t("Pause conversation") : t("Tap and speak")}
-          className={`relative flex h-24 w-24 shrink-0 items-center justify-center rounded-full text-white shadow-xl transition sm:h-28 sm:w-28 ${
-            session ? (recording ? "bg-danger shadow-red-900/25" : "bg-brand-dark") : "bg-brand shadow-emerald-900/25 hover:scale-[1.03] hover:bg-brand-dark"
-          }`}
+          aria-pressed={recording}
+          aria-label={micLabel}
+          className={`relative flex h-24 w-24 shrink-0 items-center justify-center rounded-full text-white shadow-xl transition hover:scale-[1.03] sm:h-28 sm:w-28 ${micTone}`}
         >
           {(recording || !session) && <span className={`absolute inset-0 animate-ping rounded-full opacity-20 ${recording ? "bg-danger" : "bg-brand"}`} />}
-          {session && !recording ? <span className="relative text-4xl" aria-hidden="true">{speaking ? "🔊" : "…"}</span> : <MicIcon size={52} className="relative" />}
+          {recording ? <StopIcon size={44} className="relative" /> : <MicIcon size={52} className="relative" />}
         </button>
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           {embedded && <p className="text-[24px] font-bold leading-tight">{t("Just speak…")} 🎙️</p>}
           <p className="min-h-7 text-xl font-bold" aria-live="polite" data-testid="voice-status">{status}</p>
           <p className="text-base text-muted">
-            {session ? t("I keep listening. Say “stop” to pause.") : embedded ? t("Record sales, check stock or log credit by voice, in your own language. We always ask before saving anything.") : t("🔒 Audio is not saved. Never share OTPs, bank details or Aadhaar.")}
+            {session ? t("I keep listening. Say “stop” to pause.") : embedded ? t("Record sales, check stock or log credit by voice, in Hindi or English. We always ask before saving anything.") : t("🔒 Audio is not saved. Never share OTPs, bank details or Aadhaar.")}
           </p>
         </div>
+        {controls(false)}
       </div>
       {recording && voice.liveText && <p className="w-full rounded-xl border border-line bg-card p-3 text-lg">{voice.liveText}</p>}
-    </section>
-  );
-
-  const Root = embedded ? "div" : "main";
-  return (
-    <Root className={embedded ? "flex w-full flex-col gap-4" : "mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8"}>
-      {!embedded && (
-        <div className="flex flex-col gap-1">
-          <h1 className="text-[28px] font-bold leading-tight sm:text-[32px]">{task === "sale" ? t("Record a Sale") : t("Voice assistant")}</h1>
-          <p className="text-lg text-muted">
-            {task === "sale" ? t("Say the items, quantity and payment. We will ask you before saving anything.") : t("Speak or type in your own language. We will ask you before saving anything.")}
-          </p>
-        </div>
-      )}
-
-      {micPanel}
-
-      {messages.length === 0 ? (
-        <section aria-label={t("Try saying")} className="flex flex-col gap-2">
+      {messages.length === 0 && suggestions.length > 0 && (
+        <div aria-label={t("Try saying")} className="flex flex-col gap-2 border-t border-emerald-100 pt-3">
           <p className="text-base font-semibold text-muted">{t("Try saying:")}</p>
           <div className="flex flex-wrap gap-2">
             {suggestions.map((s) => (
@@ -394,8 +446,45 @@ export default function VoiceChat({
               </button>
             ))}
           </div>
-        </section>
-      ) : (
+        </div>
+      )}
+    </section>
+  );
+
+  // The slim bar that takes over when the mic box has scrolled away (Home only).
+  const dockBar = embedded && docked && (
+    <div className="fixed left-1/2 top-[4.5rem] z-40 w-[min(36rem,calc(100%-2rem))] -translate-x-1/2 lg:left-[calc(50%+8rem)] lg:top-3">
+      <div className="flex items-center gap-3 rounded-full border border-emerald-200 bg-card/95 p-1.5 pr-2 shadow-lg backdrop-blur">
+        <button
+          type="button"
+          onClick={tapMic}
+          aria-pressed={recording}
+          aria-label={micLabel}
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white shadow ${micTone}`}
+        >
+          {recording ? <StopIcon size={20} /> : <MicIcon size={22} />}
+        </button>
+        <p className="min-w-0 flex-1 truncate text-base font-semibold" aria-hidden="true">{status}</p>
+        {controls(true)}
+      </div>
+    </div>
+  );
+
+  const Root = embedded ? "div" : "main";
+  return (
+    <Root className={embedded ? "flex w-full flex-col gap-4" : "mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8"}>
+      {!embedded && (
+        <div className="flex flex-col gap-1">
+          <h1 className="text-[28px] font-bold leading-tight sm:text-[32px]">{task === "sale" ? t("Record a Sale") : t("Voice assistant")}</h1>
+          <p className="text-lg text-muted">
+            {task === "sale" ? t("Say the items, quantity and payment. We will ask you before saving anything.") : t("Speak or type in Hindi or English. We will ask you before saving anything.")}
+          </p>
+        </div>
+      )}
+
+      {micPanel}
+
+      {messages.length > 0 && (
         <section ref={chatRef} className="flex max-h-[32rem] flex-col gap-3 overflow-y-auto" aria-label={t("Conversation")}>
           {messages.map((m, i) => (
             <div key={i} className="flex flex-col gap-2">
@@ -486,6 +575,7 @@ export default function VoiceChat({
           )}
         </section>
       )}
+      {dockBar}
 
       {error && (
         <p role="alert" className="rounded-xl border border-red-200 bg-danger-soft p-4 text-lg font-medium text-danger">

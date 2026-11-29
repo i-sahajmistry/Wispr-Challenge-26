@@ -37,7 +37,12 @@ export async function POST(request: Request) {
   try {
     const name = audio instanceof File && audio.name ? audio.name : "speech.webm";
     if (providers.stt === "sarvam") {
-      return Response.json(await transcribeWithSarvam(audio, name, providers.sarvamKey, sarvamLang));
+      const heard = await transcribeWithSarvam(audio, name, providers.sarvamKey, sarvamLang);
+      // For now the app speaks Hindi and English (Hinglish too). Other languages get a clear message, not a wrong answer.
+      if (heard.transcript && heard.languageCode && !/^(hi|en)/.test(heard.languageCode)) {
+        return Response.json({ error: t("Please speak in Hindi or English. Other languages are coming soon.") }, { status: 422 });
+      }
+      return Response.json(heard);
     }
     const transcript = await transcribeWithWhisper(audio, name, whisperLang);
     return Response.json({ transcript, languageCode: whisperLang });

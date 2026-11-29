@@ -5,8 +5,8 @@ import { HelpIcon, MicIcon, StoreIcon } from "@/components/ui/icons";
 import LanguageSwitch from "@/components/ui/LanguageSwitch";
 import { useI18n } from "@/lib/i18n/client";
 
-/** Phones only: the shop's name, language switch and two shortcuts. On desktop the sidebar does this job. */
-export default function TopBar({ storeName }: { storeName: React.ReactNode }) {
+/** Phones only: the shop's name, survival score, language switch and two shortcuts. On desktop the sidebar does this job. */
+export default function TopBar({ storeName, score }: { storeName: React.ReactNode; score?: React.ReactNode }) {
   const { t } = useI18n();
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-card/95 backdrop-blur lg:hidden">
@@ -17,6 +17,7 @@ export default function TopBar({ storeName }: { storeName: React.ReactNode }) {
           </span>
           <span className="min-w-0 truncate text-lg">{storeName}</span>
         </Link>
+        {score}
         <LanguageSwitch />
         <Link href="/assistant?listen=1" aria-label={t("Speak")} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-white">
           <MicIcon size={22} />

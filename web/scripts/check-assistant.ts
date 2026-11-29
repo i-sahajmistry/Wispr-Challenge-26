@@ -3,7 +3,7 @@
 import { parseTextWithRules, quickAnswer, wasSaid, type Intent, type IntentName, type Item } from "../src/lib/assistant/intent";
 import { customerEntry, productEntry, resolve, supplierEntry, type Catalog } from "../src/lib/assistant/resolve";
 import { verifyEntry } from "../src/lib/assistant/verify";
-import { examplesFor } from "../src/lib/examples";
+import { capabilitiesFor, examplesFor } from "../src/lib/examples";
 import { saySizes } from "../src/lib/speech/hinglish";
 import { CUSTOMERS, PRODUCTS, SUPPLIERS } from "../src/lib/db/seed-data";
 
@@ -249,10 +249,10 @@ for (const [label, text, intent, ok] of repairs) {
 }
 
 // Every "try saying" phrase, in both languages, must be understood (not "unsupported").
-const sampleNames = { product: "Maggi", product2: "Parle-G", customer: "Sunita", customer2: "Deepak" };
+const sampleNames = { product: "Maggi", product2: "Parle-G", customer: "Sunita", customer2: "Deepak", supplier: "Sharma" };
 for (const locale of ["en", "hi"] as const) {
   const ex = examplesFor(sampleNames, locale);
-  for (const phrase of [...ex.ask, ...ex.sale, ...ex.guides.flatMap((g) => g.say)]) {
+  for (const phrase of [...ex.ask, ...ex.sale, ...ex.guides.flatMap((g) => g.say), ...capabilitiesFor(sampleNames, locale).flatMap((g) => g.say)]) {
     const got = parseTextWithRules(phrase, catalog);
     check(got.intent !== "unsupported" && got.intent !== "greeting", `example [${locale}] "${phrase}"`, got.intent);
   }
