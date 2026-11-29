@@ -41,14 +41,16 @@ docker compose up --build
 
 ### Reset the demo data
 
-The demo history is generated relative to today, so reset it before a demo:
+`npm run db:reset` rebuilds the demo shop with three months of history ending today. The demo video, the deck and the live link all show the shop at one fixed moment, Mon 30 Nov 2026 at 11:30 am. To see exactly those numbers:
 
 ```bash
 cd web
-npm run db:reset
+npm run db:reset -- --at 2026-11-30T11:30:00+05:30
 ```
 
-Stop the dev server first (the local database is single-process). To reset a deployed Postgres (e.g. Neon), run the same command with `DATABASE_URL` set to that database.
+Then pin the app's clock to the same time by setting `DEMO_NOW=2026-11-30T11:30:00+05:30` in `web/.env.local`; without it, "today" moves with the real date. The demo data and the cash simulation use fixed random seeds, so every machine shows the same figures. [`docs/DEMO.md`](docs/DEMO.md) lists them.
+
+Stop the dev server first (the local database is single-process). To reset a deployed Postgres (e.g. Neon), run the same command with `DATABASE_URL` set to that database, and set `DEMO_NOW` in the host's environment.
 
 ## What's inside
 
@@ -69,7 +71,7 @@ Stop the dev server first (the local database is single-process). To reset a dep
 ### The engines (`web/src/lib/engine/`)
 
 - **Profit** (`profit.ts`, `books.ts`): P&L from bills with item-level cost; fixed monthly costs spread per day; cash and bank derived from entries, never stored.
-- **Demand** (`demand.ts`, `seasonality.ts`): per-product daily forecast with weekday, salary-week and festival effects learned from sales, days with an empty shelf left out, damped trend, and an error band. Gives run-out dates, order quantities in whole packs (to the delivery after next, plus safety stock), overstock and FIFO expiry risk. Backtested on the last two weeks of held-out days: 59% average error against 95% for "same as last week", about 38% closer (`engine:check` prints the current figure).
+- **Demand** (`demand.ts`, `seasonality.ts`): per-product daily forecast with weekday, salary-week and festival effects learned from sales, days with an empty shelf left out, damped trend, and an error band. Gives run-out dates, order quantities in whole packs (to the delivery after next, plus safety stock), overstock and FIFO expiry risk. Backtested on the last two weeks of held-out days: at the demo's starting point, 56% average error against 81% for "same as last week" on 701 product-days, 31% closer (`engine:check` prints the figure for the current data).
 - **Cash** (`cashflow.ts`): day-by-day projection of sales paid now, each customer's own repayment pace, supplier bills on their due dates, rent and salary, expenses, the owner's weekly withdrawal, and future restocking on each supplier's credit terms. A pessimistic line assumes slow sales and half the collections.
 - **Risk** (`montecarlo.ts`, `advice.ts`): a Monte Carlo over the next weeks, with negative-binomial demand per product (capped by what is on the shelf), lognormal repayment delays with a chance of default per customer, a store-wide shock, and base-stock restocking. It gives the chance of running out of cash, cash at risk and a 0–100 survival score, before and after a what-if.
 - **Purchase optimizer** (`optimizer.ts`, `plan.ts`): each pack of each product is valued as the extra expected sales it makes possible × margin (plus goodwill for essentials), minus expiry, slow stock and money cost. An exact multiple-choice knapsack (dynamic programming in ₹10 steps, checked against brute force) picks the best mix. A liquidity loop cuts the budget until cash stays above a 3-day cushion until the order's bills are paid.
@@ -113,4 +115,4 @@ Next.js 16 (App Router) and TypeScript, Tailwind, Drizzle ORM over PGlite locall
 
 - [`docs/PLAN.md`](docs/PLAN.md): the implementation plan, scope and build log
 - [`docs/INVESTOR_BRIEF.md`](docs/INVESTOR_BRIEF.md): what it is, how it works, what is advanced, how it differs, a five-minute investor demo
-- [`docs/DEMO.md`](docs/DEMO.md): the 3-minute demo script
+- [`docs/DEMO.md`](docs/DEMO.md): the 3-minute demo script, with the numbers the demo shop shows at its fixed starting point

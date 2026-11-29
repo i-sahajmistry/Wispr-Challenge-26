@@ -3,7 +3,8 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { SARVAM_KEY_HEADER } from "@/lib/apiKey";
 
-const STORAGE_KEY = "sarkar-saathi.sarvam-key";
+const STORAGE_KEY = "dukaan-cfo.sarvam-key";
+const OLD_STORAGE_KEY = "sarkar-saathi.sarvam-key"; // the name used by early builds
 
 // A visitor's own Sarvam API key. Kept in memory for this tab, and in localStorage only when
 // they tick "Remember on this device". Sent to this app's server with each request.
@@ -15,8 +16,12 @@ function load() {
   if (loaded) return;
   loaded = true;
   try {
-    const stored = localStorage.getItem(STORAGE_KEY);
+    const stored = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(OLD_STORAGE_KEY);
     if (stored) current = { key: stored, remembered: true };
+    if (localStorage.getItem(OLD_STORAGE_KEY) !== null) {
+      if (stored) localStorage.setItem(STORAGE_KEY, stored);
+      localStorage.removeItem(OLD_STORAGE_KEY);
+    }
   } catch {
     // Storage blocked (private window or previews): start without a key.
   }

@@ -1,6 +1,6 @@
 // Offline checks for the voice setup agent's deterministic parts: applying changes to the draft,
 // what blocks opening the shop, and the mapping to the onboarding input. (The LLM itself is
-// exercised by scripts/live-setup-agent.mjs.) Run: npm run setupagent:check
+// exercised by scripts/live-setup-agent.ts.) Run: npm run setupagent:check
 import { getStarters } from "../src/app/setup/starters";
 import { applyOps, OpsSchema } from "../src/lib/setupAgent/apply";
 import { blockers, emptyDraft, norm } from "../src/lib/setupAgent/draft";

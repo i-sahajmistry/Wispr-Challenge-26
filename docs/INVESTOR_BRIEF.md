@@ -110,7 +110,7 @@ All figures below are from the demo shop's books and the engine's output; they a
 - **Fewer stock-outs on fast sellers.** The reorder list and purchase plan lead with items that run out before the next delivery.
 - **Better buying under a cash limit.** The plan is the best basket the cash allows, not the biggest.
 
-**Measured on test data.** On the 7-day-old test shop, per-product weekly demand lands within a few units of what actually sold (for example 56 forecast vs 58 sold for the top seller), and a product that sold out on day 3 is forecast near its true demand (97 vs a true 98) instead of the 45 it actually managed to sell. On the demo history's held-out two weeks, the product forecasts' error was about 59% against 95% for "same as last week".
+**Measured on test data.** On the 7-day-old test shop, per-product weekly demand lands within a few units of what actually sold (for example 56 forecast vs 58 sold for the top seller), and a product that sold out on day 3 is forecast near its true demand (97 vs a true 98) instead of the 45 it actually managed to sell. On the demo history's held-out two weeks, the product forecasts' error was 56% against 81% for "same as last week" (701 product-days, 31% closer).
 
 *Pilot metrics to collect next (not yet measured): udhaar days outstanding, stock-outs per month, working capital freed, and owner time saved per day.*
 
@@ -158,7 +158,7 @@ The pattern in the market: tools either **record** (ledger, billing) or **talk**
 
 ## 10. A five-minute investor demo
 
-Use the demo shop (`npm run db:reset`, then open the app). Say what the screen shows; numbers move slightly with the date.
+Use the demo shop at its fixed starting point (`npm run db:reset -- --at 2026-11-30T11:30:00+05:30`, with `DEMO_NOW` set to the same time; see `docs/DEMO.md`). Without the pinned clock the numbers move slightly with the date; say what the screen shows.
 
 | Time | Do | Land this point |
 |---|---|---|
@@ -209,4 +209,4 @@ npm run dev          # http://localhost:3000, opens shop setup on a new database
 npm run db:reset     # or load the demo shop (Gupta Store)
 ```
 
-See the [README](../README.md) for keys, deployment and the full list of checks, and [DEMO.md](DEMO.md) for the original three-minute script.
+See the [README](../README.md) for keys, deployment and the full list of checks, and [DEMO.md](DEMO.md) for the three-minute demo script.

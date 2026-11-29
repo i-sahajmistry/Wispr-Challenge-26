@@ -13,3 +13,7 @@ node_modules/
 
 # Local model files
 .models/
+
+# Local tooling and demo recordings (the video is on YouTube)
+.claude/
+video/
