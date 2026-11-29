@@ -8,7 +8,8 @@ import { getExpenseBreakdown, getInventory } from "@/lib/queries";
 import { addCustomer, getCustomerBalance, recordCredit, recordPayment, removeLedgerEntry } from "@/lib/services/customers";
 import { ServiceError } from "@/lib/services/errors";
 import { addProduct, addStock, reduceStock, removeProduct, setStock, updateProduct, type ProductChanges } from "@/lib/services/inventory";
-import { recordSupplierPayment } from "@/lib/services/cash";
+import { getCashPosition } from "@/lib/engine/books";
+import { recordCashEntry, recordSupplierPayment } from "@/lib/services/cash";
 import { recordPurchase } from "@/lib/services/purchases";
 import { cancelPurchase, removeSupplierPayment, supplierBalance } from "@/lib/services/suppliers";
 import { moneyIn } from "@/lib/payCheck";
@@ -28,12 +29,13 @@ type SaleLine = { productId: string; name: string; unit: Unit; quantity: number;
 type StockLine = { productId: string; name: string; unit: Unit; quantity: number; unitCostPaise: number; oldCostPaise: number; supplierId: string | null; stockAfter: number };
 type AdjustLine = { productId: string; name: string; unit: Unit; mode: "reduce" | "increase" | "set"; quantity: number; current: number; stockAfter: number };
 
-export type Action =
+type ActionBody =
   | { type: "sale"; lang: Lang; customerId: string | null; newCustomer: string | null; newCustomerPhone?: string | null; setPhone?: string | null; customerName: string | null; items: SaleLine[]; method: "cash" | "upi" | "credit" | "mixed"; paidPaise: number | null }
   | { type: "credit"; lang: Lang; customerId: string | null; newCustomer: string | null; newCustomerPhone?: string | null; setPhone?: string | null; customerName: string; amountPaise: number }
   | { type: "payment"; lang: Lang; customerId: string; customerName: string; amountPaise: number; method: "cash" | "upi"; allowAdvance: boolean }
   | { type: "payments"; lang: Lang; lines: { customerId: string; customerName: string; amountPaise: number; method: "cash" | "upi"; allowAdvance: boolean }[] }
   | { type: "payments_undo"; lang: Lang; ids: string[]; what: string }
+  | { type: "withdrawal"; lang: Lang; amountPaise: number; account: "cash" | "bank" }
   | { type: "stock_in"; lang: Lang; supplierName: string | null; items: StockLine[]; paidPaise: number | null; method?: "cash" | "upi"; updateCost: boolean; dueInDays?: number | null }
   | { type: "adjust"; lang: Lang; items: AdjustLine[] }
   | { type: "customer"; lang: Lang; name: string; phone: string | null }
@@ -46,9 +48,12 @@ export type Action =
   | { type: "supplier_payment"; lang: Lang; supplierId: string; supplierName: string; amountPaise: number; method: "cash" | "upi"; at: string | null }
   | { type: "supplier_undo"; lang: Lang; kind: "payment" | "delivery"; id: string; supplierId: string; supplierName: string; what: string };
 
+/** `then`: more the owner asked in the same breath, offered once this one is saved ("Sharma ko 5000 diye aur 20 kilo cheeni aayi"). */
+export type Action = ActionBody & { then?: string };
+
 export type Draft = { action: Action; preview: AssistantReply } | { reply: AssistantReply };
 
-export const WRITE_INTENTS = new Set(["record_sale", "record_credit", "record_payment", "add_stock", "adjust_stock", "add_customer", "add_product", "update_product", "remove_product", "undo_entry", "pay_supplier", "record_expense"]);
+export const WRITE_INTENTS = new Set(["record_sale", "record_credit", "record_payment", "add_stock", "adjust_stock", "add_customer", "add_product", "update_product", "remove_product", "undo_entry", "pay_supplier", "record_expense", "record_withdrawal"]);
 
 const paise = (rupees: number) => Math.round(rupees * 100);
 
@@ -373,6 +378,25 @@ const EXPENSE_LABEL: Record<ExpenseCategory, [string, string]> = {
 const expenseName = (lang: Lang, c: ExpenseCategory) => pick(lang, EXPENSE_LABEL[c][0], EXPENSE_LABEL[c][1]);
 
 /** A cost being recorded: asks for the category, amount and how it was paid, one missing thing at a time. */
+/** "Ghar ke liye 2000 nikale": money the owner took out of the drawer (or bank) for himself. It lowers cash but is not a shop cost. */
+async function draftWithdrawal(intent: Intent): Promise<Draft> {
+  const lang = intent.language;
+  if (!intent.amount_rupees) return { reply: { reply: pick(lang, "कितने रुपये निकाले?", "How much did you take out?") } };
+  const amountPaise = paise(intent.amount_rupees);
+  const account = intent.payment_method === "upi" ? "bank" : "cash";
+  const pos = await getCashPosition(new Date(), 7);
+  const have = account === "bank" ? pos.bankPaise : pos.cashPaise;
+  const where = account === "bank" ? pick(lang, "बैंक", "the bank") : pick(lang, "गल्ले", "the drawer");
+  const over = amountPaise > have ? pick(lang, ` ध्यान दीजिए: ${where} में अभी सिर्फ़ ${inr(Math.max(have, 0))} है।`, ` Note: ${where} holds only ${inr(Math.max(have, 0))}.`) : "";
+  return {
+    action: { type: "withdrawal", lang, amountPaise, account },
+    preview: {
+      reply: pick(lang, `घर के लिए ${where} से ${inr(amountPaise)} निकाले लिखूँ? ${where} का पैसा ${inr(have)} से ${inr(have - amountPaise)} हो जाएगा।${over} ${SAVE_Q(lang)}`, `Record ${inr(amountPaise)} taken out of ${where} for yourself? It goes from ${inr(have)} to ${inr(have - amountPaise)}.${over} ${SAVE_Q(lang)}`),
+      card: { title: pick(lang, "घर के लिए निकाला", "Owner's withdrawal"), rows: [{ label: pick(lang, "रकम", "Amount"), value: inr(amountPaise), tone: "red" }, { label: pick(lang, "कहाँ से", "From"), value: account === "bank" ? pick(lang, "बैंक / UPI", "Bank / UPI") : pick(lang, "गल्ला (नकद)", "Drawer (cash)") }, { label: pick(lang, "उसके बाद", "Left there"), value: inr(have - amountPaise), tone: have - amountPaise < 0 ? "red" : "amber" }] },
+    },
+  };
+}
+
 async function draftExpense(intent: Intent): Promise<Draft> {
   const lang = intent.language;
   const category = intent.expense_category;
@@ -1183,6 +1207,8 @@ async function draftFor(intent: Intent, catalog: Catalog, text: string): Promise
       return draftPaySupplier(intent, catalog, text);
     case "record_expense":
       return draftExpense(intent);
+    case "record_withdrawal":
+      return draftWithdrawal(intent);
     default:
       throw new Error(`Not an entry intent: ${intent.intent}`);
   }
@@ -1273,6 +1299,16 @@ async function execute(tx: Executor, a: Action): Promise<{ resultId: string | nu
       return {
         resultId: a.ids[0],
         reply: { reply: pick(lang, `${done}हटा दिया: ${a.what}।`, `${done}Taken back: ${a.what}.`), card: { title: pick(lang, "एंट्री हटा दी", "Entries removed"), rows: [{ label: pick(lang, "हटाया", "Removed"), value: a.what, tone: "red" as const }], link: { label: pick(lang, "ग्राहक देखिए", "View customers"), href: "/customers" } } },
+      };
+    }
+    case "withdrawal": {
+      await recordCashEntry(tx, { account: a.account, kind: "owner_withdrawal", amountPaise: -a.amountPaise, note: "Owner took out (voice)" });
+      return {
+        resultId: null,
+        reply: {
+          reply: pick(lang, `${done}घर के लिए ${rs(a.amountPaise)} निकाले लिख दिए।`, `${done}Noted: ${rs(a.amountPaise)} taken out for yourself.`),
+          card: { title: pick(lang, "निकासी सेव हुई", "Withdrawal saved"), rows: [{ label: pick(lang, "रकम", "Amount"), value: rs(a.amountPaise), tone: "red" }], link: { label: pick(lang, "पैसे का पूर्वानुमान", "Cash forecast"), href: "/forecast" } },
+        },
       };
     }
     case "stock_in": {
@@ -1440,7 +1476,7 @@ export async function savePending(action: Action): Promise<string> {
 
 const EXPIRES_MS = 15 * 60_000;
 
-const INTENT_OF: Record<Action["type"], IntentName> = { sale: "record_sale", credit: "record_credit", payment: "record_payment", payments: "record_payment", payments_undo: "undo_entry", stock_in: "add_stock", adjust: "adjust_stock", customer: "add_customer", expense: "record_expense", expense_undo: "undo_entry", product: "add_product", product_update: "update_product", product_remove: "remove_product", undo: "undo_entry", supplier_payment: "pay_supplier", supplier_undo: "undo_entry" };
+const INTENT_OF: Record<Action["type"], IntentName> = { sale: "record_sale", credit: "record_credit", payment: "record_payment", withdrawal: "record_withdrawal", payments: "record_payment", payments_undo: "undo_entry", stock_in: "add_stock", adjust: "adjust_stock", customer: "add_customer", expense: "record_expense", expense_undo: "undo_entry", product: "add_product", product_update: "update_product", product_remove: "remove_product", undo: "undo_entry", supplier_payment: "pay_supplier", supplier_undo: "undo_entry" };
 
 /** What kind of entry is waiting (for reading a change to it: "tel bhi jodo"), or null if none. */
 export async function pendingIntent(id: string): Promise<IntentName | null> {
@@ -1475,7 +1511,9 @@ export async function decidePending(id: string, decision: "confirm" | "cancel", 
       await tx.update(schema.pendingActions).set({ status: "confirmed", resultId, executedAt: new Date() }).where(eq(schema.pendingActions.id, id));
       // The way back waits like any preview (and expires like one), behind the "Undo" button.
       const undo = revert ? (await tx.insert(schema.pendingActions).values({ intent: revert.type, payload: revert }).returning({ id: schema.pendingActions.id }))[0] : undefined;
-      return { status: "confirmed" as const, ...reply, ...(undo ? { undo: { id: undo.id } } : {}) };
+      const next = action.then?.trim();
+      const more = next ? { reply: reply.reply + pick(lang, ` अब आगे: "${next}"`, ` Next: "${next}"`), options: [...(reply.options ?? []), { label: pick(lang, `आगे: ${next.slice(0, 40)}`, `Next: ${next.slice(0, 40)}`), say: next }] } : {};
+      return { status: "confirmed" as const, ...reply, ...more, ...(undo ? { undo: { id: undo.id } } : {}) };
     });
   } catch (error) {
     // Business rules re-checked at save time (stock sold meanwhile, etc.). Nothing was written.

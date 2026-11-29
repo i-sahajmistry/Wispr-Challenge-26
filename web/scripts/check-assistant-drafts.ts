@@ -133,6 +133,22 @@ async function main() {
   const advance = await bulk([{ customer: "Sunita Verma", amount_rupees: sunBefore / 100 + 100 }, { customer: "Mohan Lal", amount_rupees: 100 }], `Sunita ne ${sunBefore / 100 + 100} aur Mohan ne 100 diye`);
   ok("action" in advance && advance.action.type === "payments" && advance.action.lines[0].allowAdvance && /advance/.test(replyOf(advance).reply), "paying more than owed is flagged as advance", replyOf(advance));
 
+  // The owner's own withdrawals, and "one more thing" said in the same breath.
+  console.log("withdrawal and follow-ups");
+  const drawer = async () => Number(((await db.execute(sql`select coalesce(sum(amount_paise),0) v from cash_entries where account = 'cash'`)) as unknown as { rows: { v: string }[] }).rows[0].v);
+  const none = await run({ intent: "record_withdrawal" });
+  ok("reply" in none && /How much did you take out/.test(none.reply.reply), "no amount: asks how much");
+  const w = await run({ intent: "record_withdrawal", amount_rupees: 500, payment_method: "cash" });
+  ok("action" in w && w.action.type === "withdrawal" && w.action.account === "cash" && w.action.amountPaise === 50000, "₹500 from the drawer → a preview", replyOf(w));
+  const wb = await run({ intent: "record_withdrawal", amount_rupees: 700, payment_method: "upi" });
+  ok("action" in wb && wb.action.type === "withdrawal" && wb.action.account === "bank", "UPI means the bank account");
+  const drawerBefore = await drawer();
+  const taken = await saveIt(w);
+  ok(taken.status === "confirmed" && /taken out/.test(taken.reply) && (await drawer()) === drawerBefore - 50000, "saving lowers the drawer by exactly ₹500", taken.reply);
+  if (!("action" in w)) throw new Error("no draft");
+  const chained = await within(decidePending(await savePending({ ...w.action, then: "Mohan Lal ne 300 diye" }), "confirm", "english"));
+  ok(/Next: "Mohan Lal ne 300 diye"/.test(chained.reply) && !!chained.options?.some((o) => o.say === "Mohan Lal ne 300 diye"), "the second entry said in the same breath is offered once the first is saved", chained.reply);
+
   console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED");
   process.exit(failed ? 1 : 0);
 }

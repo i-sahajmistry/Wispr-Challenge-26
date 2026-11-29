@@ -18,6 +18,12 @@ export const INTENTS = [
   "check_balance",
   "pending_udhar",
   "business_summary",
+  "cash_balance",
+  "profit_summary",
+  "price_lookup",
+  "dead_stock",
+  "bills_due",
+  "remind_customer",
   // Changes to records (Stage 3: preview → confirm)
   "record_sale",
   "record_credit",
@@ -31,6 +37,7 @@ export const INTENTS = [
   "undo_entry",
   "pay_supplier",
   "record_expense",
+  "record_withdrawal",
   // Predictions (Stage 4)
   "forecast_revenue",
   "stock_runout",
@@ -138,6 +145,13 @@ Intents:
 - check_balance: one customer's udhaar (credit balance). "Sunita ka kitna udhaar hai?", "Mohan ne kitna dena hai?"
 - pending_udhar: all pending udhaar / who owes money. "Kis kis ka udhaar baaki hai?", "Total udhaar kitna hai?"
 - business_summary: overall status. "Dukaan ka haal batao", "Aaj ka summary"
+- profit_summary: profit / munafa / nafa or running costs (kharcha, expenses) for a period. "Kal ka profit kitna tha?", "Is mahine kitna kharcha hua?", "Aaj ka munafa". Fill period.
+- cash_balance: how much money the shop has now. "Galle mein kitna hai?", "Bank mein kitna hai?", "How much cash do I have?"
+- price_lookup: the price of a product, asked as a question. "Cheeni ka daam kya hai?", "Maggi kitne ki hai?", "cost price kitna hai?" (NOT update_product: nothing is being changed)
+- dead_stock: stock that is not selling / money stuck in goods. "Dead stock kitna hai?", "Kaunsa saman nahi bik raha?", "Kya atka hua hai?"
+- bills_due: what the shop has to pay and when. "Rent kab dena hai?", "Bills kab due hain?", "Is hafte kya dena hai?"
+- remind_customer: ask a customer for their udhaar: "Sunita ko reminder bhejo", "Mohan ko yaad dilao", "WhatsApp message banao udhaar ka". Fill customer if named.
+- pending_udhar also covers "sabse zyada udhaar kiska hai?" / "who owes me the most?" (the biggest balances first).
 - record_sale: items were sold. "2 kilo chawal aur ek Maggi becha", "Sunita ko 2 Parle-G udhaar diye" (items on credit is still record_sale; with part paid now: payment_method "credit" and paid_rupees, e.g. "2 kilo cheeni, 50 diye baaki udhaar")
 - record_credit: udhaar for an amount, without naming items. "Ramesh ke khaate mein 300 likh do", "Sunita ko 500 ka saamaan udhaar diya"
 - record_payment: a customer paid back udhaar. "Deepak ne 200 rupaye diye", "Sunita ne udhaar chuka diya"
@@ -152,6 +166,7 @@ Intents:
   (expenses are running costs: rent, bijli, transport, repairs) and NEVER purchase_plan.
   purchase_plan / restock_suggestions are only QUESTIONS about what to buy ("kya kharidun", "10000 mein kya lun", "what should I order"). With one product named
   ("cheeni khareedna hai", "should I buy sugar?") keep that intent and put the product in products.
+- record_withdrawal: the owner took money out of the shop for himself or the house (already done): "ghar ke liye 2000 nikale", "5000 ghar le gaya", "I took 3000 out". amount_rupees; payment_method upi if from the bank. A QUESTION about how much can be taken out is safe_withdrawal.
 - pay_supplier: the SHOP paid a supplier or company. "Sharma ko 5000 diye", "Agarwal ko 2000 advance UPI se bheje",
   "Amul ka 3000 payment kar diya", "kal Sharma ko 4000 diye" (days_ago 1), "3 din pehle Verma ko 1500 diye" (days_ago 3).
   "Sharma Traders ka udhaar chuka diya" (amount_rupees null: everything owed).
@@ -480,14 +495,26 @@ export function parseWithRules(text: string, found: { products: Mention[]; custo
   if (amt && offerWords && any(t, ["lun", "loon", "lu", "lena", "kharidun", "buy", "should", "de raha", "de rahe", "deta", "dega"])) return { ...base, intent: "what_if", scenario: "scheme", amount_rupees: amt, percent: percent ?? 10 };
   if (amt && any(t, ["maang", "mang", "maange", "mangta", "demand", "wants", "chahiye", "maangega", "maangne"]) && (found.supplier || any(t, ["supplier", "distributor", "wholesaler", "party", "traders", "kal"]))) return { ...base, intent: "what_if", scenario: "supplier_demand", supplier: found.supplier, amount_rupees: amt };
   if (any(t, ["kitna nikal", "nikal sakta", "nikal sakti", "withdraw", "ghar ke liye paisa", "personal use", "kitna le sakta"]) && !amt) return { ...base, intent: "safe_withdrawal" };
+  // Already done ("nikale", "le gaya", "took out") is a record of what happened; the future ("nikal sakta", "withdraw?") is the what-if.
+  const tookOut = any(t, ["nikale", "nikali", "nikaale", "nikal liye", "nikal diye", "le gaya", "le gayi", "ghar le gaya", "withdrew", "took out"]) && !any(t, ["kitna", "kar sakta", "sakta hoon", "sakta hun", "sakte", "can i", "how much", "agar", "if i", "to kya", "toh kya", "hoga", "lun", "loon"]);
+  if (amt && tookOut) return { ...base, ...entry, intent: "record_withdrawal", amount_rupees: amt, payment_method: any(t, ["upi", "bank", "gpay", "phonepe", "paytm"]) ? "upi" : "cash" };
   if (amt && any(t, ["nikal", "withdraw", "ghar ke liye", "personal"])) return { ...base, intent: "what_if", scenario: "withdraw", amount_rupees: amt };
   if (any(t, ["kya kharidun", "kya khareedun", "kya kharid", "kya kharidu", "what to buy", "kharidne ke liye", "kya lun", "budget"]) || (amt && any(t, ["mein kya", "me kya", "ka kya kharid"]))) return { ...base, intent: "purchase_plan", amount_rupees: amt };
   if (any(t, ["kisse paise", "kisse lene", "kisse paisa", "collect", "vasool", "wasool", "kiska paisa", "kis se paise"])) return { ...base, intent: "collections" };
+  if (any(t, ["reminder", "yaad dila", "yaad dilao", "message bhej", "msg bhej", "whatsapp", "sms bhej", "remind"])) return { ...base, intent: "remind_customer" };
+  if (any(t, ["dead stock", "nahi bik raha", "nahi bikta", "nahi bik rahe", "bik nahi raha", "slow moving", "slow stock", "not selling", "unsold", "atka hua", "atka maal", "fasa hua", "paisa fasa"])) return { ...base, intent: "dead_stock" };
+  if (any(t, ["galle mein kitna", "galle me kitna", "galla kitna", "bank mein kitna", "bank me kitna", "kitna cash", "cash kitna", "how much cash", "cash do i have", "money do i have", "paisa kitna hai", "paise kitne hai", "balance kitna", "kitna paisa galle", "kitna paisa hai"])) return { ...base, intent: "cash_balance" };
+  if (any(t, ["kab due", "due hain", "due kab", "kab dena hai", "bills kab", "bill kab", "kiraya kab", "rent kab", "salary kab", "payment kab", "bills due", "what is due", "kya dena hai", "kitna dena hai"]) && !found.customer) return { ...base, intent: "bills_due" };
+  if (any(t, ["munafa", "profit", "nafa", "kharcha", "kharch", "expenses", "expense kitna"]) && !items.length && !amounts.length) return { ...base, intent: "profit_summary" };
+  if (found.products.length && any(t, ["daam kya", "rate kya", "price kya", "kitne ka", "kitne ki", "kitne mein", "kya rate", "kya price", "cost price kitna", "selling price kitna", "mrp kya", "what is the price", "whats the price", "how much is", "kya daam", "khareed daam kitna"]) && !any(t, ["kar do", "karo", "badal", "change", "set"])) return { ...base, intent: "price_lookup" };
   if (any(t, ["paisa kam", "cash kam", "paise kam", "cash forecast", "cash flow", "galla kam", "cash crunch", "kam padega", "kam pad"])) return { ...base, intent: "cash_forecast" };
   if (any(t, ["kya karna chahiye", "aaj kya karun", "aaj kya karna", "aaj kya karoon", "briefing", "what should i do", "kya karein"])) return { ...base, intent: "morning_briefing" };
   if (any(t, ["kab khatam", "run out", "khatam hoga", "khatam hogi"])) return { ...base, intent: "stock_runout" };
   if (any(t, ["mangwana", "mangwaun", "order karun", "order karna", "kya order", "what to order", "reorder"])) return { ...base, intent: "restock_suggestions" };
   if (any(t, ["hogi", "hoga", "andaaza", "andaza", "forecast", "predict", "will be", "next week", "agle"]) && !(items.length && came)) return { ...base, intent: "forecast_revenue" };
+  if (!question && amounts.length && any(t, ["nikale", "nikali", "nikaale", "nikal liye", "nikal diye", "le gaya", "le gayi", "ghar le gaya", "withdrew", "took out"]) && !any(t, ["kitna", "lun", "loon", "kar sakta", "sakta hoon", "sakta hun", "can i", "how much"])) {
+    return { ...base, ...entry, intent: "record_withdrawal", payment_method: any(t, ["upi", "bank", "gpay", "phonepe", "paytm"]) ? "upi" : "cash" };
+  }
   if (!question) {
     const change = changeOfRecord(t, tokens, found.products, items, customer, found.customer ?? found.supplier);
     if (change) return { ...base, ...entry, ...change };
@@ -515,7 +542,7 @@ export function parseWithRules(text: string, found: { products: Mention[]; custo
   if (found.products.length || any(t, ["stock", "bacha", "bachi", "bache", "left"])) return { ...base, intent: found.products.length ? "check_stock" : "low_stock" };
   const compare = periods.length > 1 || (periods.length === 1 && any(t, ["zyada", "jyada", "compare", "vs", "tulna", "more than", "less than", "better"]));
   if (compare && !found.customer) return { ...base, intent: "compare_periods" };
-  if (any(t, ["sale", "sales", "sell", "sold", "bikri", "kamai", "kamaya", "revenue", "galla", "dhanda", "income", "earning", "earn", "hisaab", "hisab", "becha", "profit", "munafa", "munafe", "nafa"])) {
+  if (any(t, ["sale", "sales", "sell", "sold", "bikri", "kamai", "kamaya", "revenue", "galla", "dhanda", "income", "earning", "earn", "hisaab", "hisab", "becha"])) {
     return { ...base, intent: "sales_summary" };
   }
   if (any(t, ["summary", "haal", "status", "report", "overview"])) return { ...base, intent: "business_summary" };

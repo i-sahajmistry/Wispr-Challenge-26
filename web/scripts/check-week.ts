@@ -199,6 +199,28 @@ async function main() {
   const tea = await about("Tata Tea 250g");
   ok(/No need to order yet/.test(tea.reply), "a slow seller with months of stock: no need to order");
 
+  console.log("plain questions: money, profit, prices, stuck stock, bills, reminders");
+  const q = (intent: string, extra: Record<string, unknown> = {}) => answer({ ...parseTextWithRules("namaste", cat), intent: intent as never, language: "english", ...extra } as never, cat, now);
+  const rsText = (rupees: number) => `₹${Math.round(rupees).toLocaleString("en-IN")}`;
+  const money = await q("cash_balance");
+  ok(money.reply.includes(rsText(25000 + cashIn + upiIn)), `cash balance: ${rsText(25000 + cashIn + upiIn)} in all (opening + cash + UPI sales)`);
+  ok(money.reply.includes(rsText(totalOwed)), "…and what customers owe");
+  const day = addDays(first, 3);
+  const dayGross = CATALOG.reduce((t, p) => t + tally.get(p.name)!.byDay[3] * (p.sell - p.buy), 0);
+  const profit = await q("profit_summary", { period: "date", date: day });
+  ok(profit.reply.includes(rsText(dayRev[3])) && profit.reply.includes(rsText(dayGross)), `profit for one day: sales ${rsText(dayRev[3])}, gross ${rsText(dayGross)}`);
+  ok(/Net profit/.test(profit.reply) && profit.card?.rows.length === 5, "…with the expenses paid and the net on the card");
+  const price = await q("price_lookup", { products: ["Sugar"] });
+  ok(price.reply.includes("₹48") && price.reply.includes("₹42") && /13% margin/.test(price.reply), "price lookup: sugar sells ₹48, costs ₹42, 13% margin");
+  const stuck = await q("dead_stock");
+  ok(/Dettol/.test(stuck.reply) && stuck.reply.includes("₹1,080"), "dead stock: Dettol with the ₹1,080 tied up");
+  const due = await q("bills_due");
+  ok(/Shop rent|Helper/.test(due.reply) && /falls due in the next 14 days/.test(due.reply), "bills due: the monthly bills with dates");
+  const owes = await q("check_balance", { customer: "Agarwal Traders" });
+  ok(/You owe Agarwal Traders nothing/.test(owes.reply), "a supplier asked like a customer: what the shop owes them");
+  const remind = await q("remind_customer", { customer: "Sharma ji" });
+  ok(/wa\.me\/919812345670/.test(remind.card?.link?.href ?? "") && remind.reply.includes(rsText(owed.get("Sharma ji") ?? 0)), "reminder: the message with the right amount, ready to open on WhatsApp");
+
   console.log(failed ? `\n${failed} FAILED` : "\nAll passed");
   if (process.env.LOAD) console.log("Loaded into the real database. Start the app.");
   await closeDb();

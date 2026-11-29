@@ -33,6 +33,11 @@ export function stockBought(intent: Intent, text: string, catalog: Catalog): Int
 
 export function verifyEntry(intent: Intent, text: string, userText: string, catalog: Catalog): Intent {
   intent = stockBought(intent, text, catalog);
+  // The model sometimes lists even one payer under `payments`: that is just the customer and the amount.
+  if (intent.payments.length === 1) {
+    const [p] = intent.payments;
+    intent = { ...intent, customer: intent.customer ?? p.customer, amount_rupees: intent.amount_rupees ?? p.amount_rupees, payment_method: intent.payment_method ?? p.payment_method, payments: [] };
+  }
   const keep = (n: number | null) => (n != null && wasSaid(n, userText) ? n : null);
   let items = intent.items.map((i) => ({ ...i, price_rupees: keep(i.price_rupees), cost_rupees: keep(i.cost_rupees), total_rupees: keep(i.total_rupees) }));
   let { stock_change, payment_method } = intent;
@@ -40,6 +45,12 @@ export function verifyEntry(intent: Intent, text: string, userText: string, cata
   let paid = keep(intent.paid_rupees);
   const rules = parseTextWithRules(text, catalog);
   const t = normalize(text.replace(/(\d)\.(\d)/g, "$1point$2"));
+
+  // Money the owner took out: only an amount that was said; bank when UPI/bank was said.
+  if (name === "record_withdrawal") {
+    const amount = keep(intent.amount_rupees) ?? numbersIn(userText).at(-1) ?? null;
+    return { ...intent, items: [], amount_rupees: amount, payment_method: /\b(upi|bank|gpay|phonepe|paytm)\b/.test(t) ? "upi" : "cash" };
+  }
 
   // A running cost: the amount and category the LLM missed are taken from the words actually said.
   if (name === "record_expense") {
@@ -140,6 +151,17 @@ export function verifyEntry(intent: Intent, text: string, userText: string, cata
   // Several customers paying back at once: the customers the owner named (the keyword parser's reading is the
   // safety net when the LLM saw only one), and only amounts that were really said (none = they paid everything).
   let { customer, amount_rupees } = intent;
+  // "Sunita ne 1000 diye lekin 500 hi mile": a payment with an amount said but missed by the parser is that amount (the last
+  // one: a correction comes last), never the whole balance. "Udhaar chuka diya" with no amount is the only way to mean everything.
+  if (name === "record_payment" && intent.amount_rupees == null && !intent.payments.length) {
+    const said = numbersIn(userText).at(-1);
+    if (said != null && !/\b(chuk\w*|clear|poora|pura|sab|saara|sara|settle\w*|full|whole)\b/.test(t)) amount_rupees = said;
+  }
+  // "1000 diye lekin 500 hi mile": the amount that actually came in is the one after the "but" / "only", whatever the parser took.
+  if (name === "record_payment" && !intent.payments.length && numbersIn(userText).length >= 2 && /\b(lekin|par|magar|but|however|hi mile|hi mila|hi aaye|sirf|only|bas)\b/.test(t)) {
+    const last = numbersIn(userText).at(-1);
+    if (last != null) amount_rupees = last;
+  }
   let payments: Intent["payments"] = [];
   if (name === "record_payment") {
     const said = intent.payments.length >= 2 ? intent.payments : rules.payments.length >= 2 ? rules.payments : [];

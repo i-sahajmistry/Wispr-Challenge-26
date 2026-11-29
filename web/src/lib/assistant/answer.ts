@@ -7,11 +7,15 @@ import {
   getInventory,
   getLowStock,
   getPeriodSummary,
+  getStore,
+  getSupplierBalances,
   getTodayOverview,
   getUdharSummary,
   type InventoryItem,
 } from "@/lib/queries";
+import { getCashPosition, getPeriodBooks } from "@/lib/engine/books";
 import { inr } from "@/lib/engine/fmt";
+import { stockHealth } from "@/lib/inventory";
 import { attempt, getBriefing, getCollections, getForecast, getPlan, runWhatIf, type Scenario } from "@/lib/engine/advice";
 import { getSupplierOptions } from "@/lib/engine/advice";
 import { addDays, istDate, istDayStart } from "@/lib/time";
@@ -290,7 +294,23 @@ async function checkBalance(intent: Intent, catalog: Catalog): Promise<Assistant
       options: m.options.map((o) => ({ label: o.name, say: ask(o.name) })),
     };
   }
-  if (m.status === "none") return { reply: notFound(lang, intent.customer, "customer", m.suggestions), options: m.suggestions.map((s) => ({ label: s.name, say: ask(s.name) })) };
+  if (m.status === "none") {
+    // "Sharma ka kitna baaki hai?" about a supplier: what the SHOP owes them.
+    const sup = resolve(intent.customer, catalog.suppliers);
+    if (sup.status === "found") {
+      const row = (await getSupplierBalances()).find((x) => x.id === sup.entry.id);
+      if (row) {
+        const due = row.nextDueOn ? pick(lang, ` अगला बिल ${formatShortDate(row.nextDueOn)} को देना है।`, ` The next bill is due ${formatShortDate(row.nextDueOn)}.`) : "";
+        return {
+          reply: row.owedPaise > 0
+            ? pick(lang, `आपको ${row.name} को ${rs(row.owedPaise)} देना है${row.overduePaise > 0 ? `, जिसमें ${rs(row.overduePaise)} देर हो चुकी है` : ""}।${due}`, `You owe ${row.name} ${rs(row.owedPaise)}${row.overduePaise > 0 ? `, of which ${rs(row.overduePaise)} is overdue` : ""}.${due}`)
+            : pick(lang, `${row.name} को कुछ देना बाकी नहीं है।`, `You owe ${row.name} nothing.`),
+          card: { title: row.name, rows: [{ label: pick(lang, "देना है", "You owe"), value: rs(row.owedPaise), tone: row.overduePaise > 0 ? "red" : "amber" }, ...(row.overduePaise > 0 ? [{ label: pick(lang, "देर हो चुकी", "Overdue"), value: rs(row.overduePaise), tone: "red" as const }] : [])], link: { label: pick(lang, "खाता देखिए", "View account"), href: `/expenses` } },
+        };
+      }
+    }
+    return { reply: notFound(lang, intent.customer, "customer", m.suggestions), options: m.suggestions.map((s) => ({ label: s.name, say: ask(s.name) })) };
+  }
 
   const data = await getCustomerLedger(m.entry.id);
   if (!data) return { reply: notFound(lang, intent.customer, "customer", []) };
@@ -507,13 +527,14 @@ async function withdrawalAnswer(intent: Intent): Promise<AssistantReply> {
   };
 }
 
-async function runoutAnswer(intent: Intent): Promise<AssistantReply> {
+async function runoutAnswer(intent: Intent, catalog: Catalog): Promise<AssistantReply> {
   const lang = intent.language, r = await attempt(getForecast());
   if (!r.ok) return offline(lang, r.error);
-  const wanted = intent.products.map((p) => p.toLowerCase().split(" ")[0]);
-  const rows = (wanted.length ? r.data.stock.filter((s) => wanted.some((w) => s.name.toLowerCase().includes(w))) : r.data.stock).sort((a, b) => a.days_left - b.days_left).slice(0, 5);
+  // The products as the shop has them ("doodh" is the milk lines, not everything from Amul), by id.
+  const ids = new Set(intent.products.flatMap((say) => { const m = resolve(say, catalog.products); return m.status === "found" ? [m.entry.id] : m.status === "ambiguous" ? m.options.map((o) => o.id) : []; }));
+  const rows = (intent.products.length ? r.data.stock.filter((s) => ids.has(s.id)) : r.data.stock).sort((a, b) => a.days_left - b.days_left).slice(0, 5);
   if (!rows.length) return { reply: pick(lang, "इस नाम का सामान नहीं मिला।", "I couldn't find that product."), options: examples(lang) };
-  const when = (d: number) => (d < 1 ? pick(lang, "अभी ख़त्म", "out now") : d > 60 ? pick(lang, "60+ दिन", "60+ days") : pick(lang, `${Math.round(d)} दिन में`, `in ${Math.round(d)} days`));
+  const when = (d: number) => (d < 1 ? pick(lang, "अभी ख़त्म", "out now") : d > 60 ? pick(lang, "60+ दिन", "60+ days") : pick(lang, `${Math.round(d)} दिन में`, `in ${Math.round(d)} ${Math.round(d) === 1 ? "day" : "days"}`));
   return {
     reply: rows.map((s) => `${spoken(s.name)}: ${when(s.days_left)}`).join("; ") + ".",
     card: { title: pick(lang, "कब ख़त्म होगा", "When it runs out"), rows: rows.map((s) => ({ label: spoken(s.name), value: when(s.days_left), tone: s.days_left < 3 ? ("red" as const) : s.days_left < 7 ? ("amber" as const) : ("green" as const) })), link: { label: pick(lang, "पूरा पूर्वानुमान", "Full forecast"), href: "/forecast" } },
@@ -570,6 +591,154 @@ async function revenueForecastAnswer(intent: Intent): Promise<AssistantReply> {
   };
 }
 
+
+// --- Money and prices asked as plain questions ----------------------------------------------------
+
+/** "Galle mein kitna hai?": drawer, bank, what is owed to the shop and what it owes. */
+async function cashBalance(intent: Intent, now: Date): Promise<AssistantReply> {
+  const lang = intent.language;
+  const c = await getCashPosition(now, 7);
+  const due = c.duePaise > 0 ? pick(lang, ` अगले 7 दिन में ${rs(c.duePaise)} देना है।`, ` ${rs(c.duePaise)} falls due in the next 7 days.`) : "";
+  return {
+    reply: pick(lang, `गल्ले में ${rs(c.cashPaise)} और बैंक में ${rs(c.bankPaise)}, कुल ${rs(c.availablePaise)}।${due} ग्राहकों से ${rs(c.receivablePaise)} लेना है।`, `Drawer ${rs(c.cashPaise)} and bank ${rs(c.bankPaise)}: ${rs(c.availablePaise)} in all.${due} Customers owe you ${rs(c.receivablePaise)}.`),
+    card: {
+      title: pick(lang, "अभी का पैसा", "Money right now"),
+      rows: [
+        { label: pick(lang, "गल्ला (नकद)", "Drawer (cash)"), value: rs(c.cashPaise) },
+        { label: pick(lang, "बैंक / UPI", "Bank / UPI"), value: rs(c.bankPaise) },
+        { label: pick(lang, "कुल", "Total"), value: rs(c.availablePaise), tone: "green" },
+        { label: pick(lang, "ग्राहकों से लेना", "Owed by customers"), value: rs(c.receivablePaise), tone: "amber" },
+        { label: pick(lang, "सप्लायर को देना", "Owed to suppliers"), value: rs(c.payablePaise), tone: c.overduePayablePaise > 0 ? "red" : "amber" },
+      ],
+      link: { label: pick(lang, "पूरा पूर्वानुमान", "Full forecast"), href: "/forecast" },
+    },
+  };
+}
+
+/** "Kal ka profit kitna tha?" / "Is mahine kitna kharcha hua?": the period's profit with the costs behind it. */
+async function profitSummary(intent: Intent, now: Date): Promise<AssistantReply> {
+  const lang = intent.language;
+  const r = periodRange(intent.period, intent.date, now);
+  const from = istDate(r.start), to = istDate(new Date(Math.min(r.end.getTime(), now.getTime()) - 1));
+  const b = await getPeriodBooks(from, to < from ? from : to, now);
+  const p = b.pnl, spent = p.fixedAllocationPaise + p.variableExpensesPaise;
+  if (b.bills === 0 && spent === 0) return { reply: pick(lang, `${r.hi} न कोई बिक्री हुई, न कोई ख़र्च लिखा गया।`, `${r.en}: no sales and no expenses recorded.`) };
+  const fixedPart = p.fixedAllocationPaise > 0 ? pick(lang, ` (किराया, तनख़्वाह, बिजली ${rs(p.fixedAllocationPaise)})`, ` (rent, salary, electricity ${rs(p.fixedAllocationPaise)})`) : "";
+  const net = p.netProfitPaise;
+  return {
+    reply: pick(
+      lang,
+      `${r.hi} ${rs(p.revenuePaise)} की बिक्री, माल की लागत ${rs(p.cogsPaise)}, यानी कमाई ${rs(p.grossProfitPaise)}। चुकाया गया ख़र्च ${rs(spent)}${fixedPart}। ${net >= 0 ? `शुद्ध मुनाफ़ा ${rs(net)}` : `शुद्ध घाटा ${rs(-net)}`}।${r.current ? " दिन अभी चल रहा है।" : ""}`,
+      `${r.en}: sales ${rs(p.revenuePaise)}, cost of goods ${rs(p.cogsPaise)}, so ${rs(p.grossProfitPaise)} gross profit. Expenses paid ${rs(spent)}${fixedPart}. ${net >= 0 ? `Net profit ${rs(net)}` : `Net loss ${rs(-net)}`}.${r.current ? " The day is still running." : ""}`,
+    ),
+    card: {
+      title: pick(lang, "मुनाफ़ा", "Profit"),
+      rows: [
+        { label: pick(lang, "बिक्री", "Sales"), value: rs(p.revenuePaise) },
+        { label: pick(lang, "माल की लागत", "Cost of goods"), value: rs(p.cogsPaise) },
+        { label: pick(lang, "कमाई", "Gross profit"), value: rs(p.grossProfitPaise), tone: "green" },
+        { label: pick(lang, "चुकाया गया ख़र्च", "Expenses paid"), value: rs(spent), tone: "amber" },
+        { label: net >= 0 ? pick(lang, "शुद्ध मुनाफ़ा", "Net profit") : pick(lang, "शुद्ध घाटा", "Net loss"), value: rs(Math.abs(net)), tone: net >= 0 ? "green" : "red" },
+      ],
+      link: { label: pick(lang, "पूरा हिसाब", "Full profit page"), href: "/profit" },
+    },
+  };
+}
+
+/** "Cheeni ka daam kya hai?": what it sells for, what it costs and the margin. Nothing is changed. */
+async function priceLookup(intent: Intent, catalog: Catalog): Promise<AssistantReply> {
+  const lang = intent.language;
+  const inv = await getInventory();
+  const rows = intent.products.slice(0, 3).flatMap((say) => {
+    const m = resolve(say, catalog.products);
+    const p = m.status === "found" ? inv.find((x) => x.id === m.entry.id) : null;
+    return p ? [p] : [];
+  });
+  if (!rows.length) return { reply: pick(lang, "किस सामान का दाम बताऊँ? नाम बोलिए।", "Which product's price? Say its name."), options: examples(lang) };
+  const line = (p: InventoryItem) => {
+    const sell = p.sellingPricePaise, cost = p.purchasePricePaise;
+    const margin = sell > 0 ? Math.round(((sell - cost) / sell) * 100) : 0;
+    return { p, sell, cost, margin };
+  };
+  const ls = rows.map(line);
+  return {
+    reply: ls.map(({ p, sell, cost, margin }) => pick(lang, `${spoken(p.name)}: ${sell > 0 ? `बिक्री ${rs(sell)}` : "बिक्री का दाम तय नहीं"}, ख़रीद ${rs(cost)}${sell > 0 ? `, ${margin}% मार्जिन` : ""}`, `${spoken(p.name)}: ${sell > 0 ? `sells at ${rs(sell)}` : "no selling price set yet"}, costs ${rs(cost)}${sell > 0 ? `, ${margin}% margin` : ""}`)).join("; ") + "।",
+    card: { title: pick(lang, "दाम", "Prices"), rows: ls.flatMap(({ p, sell, cost, margin }) => [{ label: `${spoken(p.name)} · ${pick(lang, "बिक्री", "sells")}`, value: sell > 0 ? rs(sell) : "–" }, { label: `${spoken(p.name)} · ${pick(lang, "ख़रीद", "cost")}`, value: `${rs(cost)}${sell > 0 ? ` (${margin}%)` : ""}`, tone: "green" as const }]), link: { label: pick(lang, "सामान देखिए", "Open inventory"), href: "/inventory" } },
+  };
+}
+
+/** "Dead stock kitna hai?": goods that are not selling, with the money tied up in them. */
+async function deadStock(intent: Intent, now: Date): Promise<AssistantReply> {
+  const lang = intent.language;
+  const health = (await getInventory()).map((p) => ({ p, h: stockHealth(p, now.getTime()) }));
+  const dead = health.filter((x) => x.h.state === "dead").sort((a, b) => b.h.lockedPaise - a.h.lockedPaise);
+  const slow = health.filter((x) => x.h.state === "slow").sort((a, b) => b.h.lockedPaise - a.h.lockedPaise);
+  const locked = [...dead, ...slow].reduce((t, x) => t + x.h.lockedPaise, 0);
+  if (!dead.length && !slow.length) return { reply: pick(lang, "अभी कोई माल अटका हुआ नहीं है।", "Nothing is stuck right now: everything on the shelf is selling.") };
+  const names = (xs: typeof dead) => xs.slice(0, 4).map((x) => `${spoken(x.p.name)} (${rs(x.h.lockedPaise)})`).join(", ");
+  return {
+    reply: pick(
+      lang,
+      `${rs(locked)} का माल अटका है।${dead.length ? ` 30 दिन से बिका नहीं: ${names(dead)}।` : ""}${slow.length ? ` बहुत धीमा: ${names(slow)}।` : ""} इन्हें अभी मत मँगवाइए; छूट देकर निकालिए।`,
+      `${rs(locked)} is tied up in goods that are not moving.${dead.length ? ` No sale in 30+ days: ${names(dead)}.` : ""}${slow.length ? ` Very slow (90+ days of stock): ${names(slow)}.` : ""} Don't reorder these; clear them with a discount.`,
+    ),
+    card: { title: pick(lang, "अटका माल", "Stuck stock"), rows: [...dead, ...slow].slice(0, 6).map((x) => ({ label: spoken(x.p.name), value: rs(x.h.lockedPaise), tone: x.h.state === "dead" ? ("red" as const) : ("amber" as const) })), link: { label: pick(lang, "सामान देखिए", "Open inventory"), href: "/inventory?filter=dead" } },
+    options: dead[0] ? [{ label: pick(lang, "छूट पर क्या होगा?", "What if I discount it?"), say: pick(lang, `${spoken(dead[0].p.name)} पर 20% छूट दूँ तो?`, `What if I give 20% off ${spoken(dead[0].p.name)}?`) }] : undefined,
+  };
+}
+
+/** "Rent kab dena hai?" / "Bills kab due hain?": what falls due in the next two weeks, soonest first. */
+async function billsDue(intent: Intent, now: Date): Promise<AssistantReply> {
+  const lang = intent.language;
+  const c = await getCashPosition(now, 14);
+  if (!c.dues.length) return { reply: pick(lang, "अगले 14 दिन में कोई बिल या किराया देना नहीं है।", "Nothing falls due in the next 14 days.") };
+  const when = (d: string) => (d <= istDate(now) ? pick(lang, "आज/बकाया", "today / overdue") : formatShortDate(d));
+  const list = c.dues.slice(0, 6);
+  const enough = c.availablePaise >= c.duePaise;
+  return {
+    reply: pick(
+      lang,
+      `अगले 14 दिन में कुल ${rs(c.duePaise)} देना है: ${list.slice(0, 4).map((d) => `${d.title} ${rs(d.amountPaise)} (${when(d.on)})`).join(", ")}। अभी ${rs(c.availablePaise)} है${enough ? "" : ", यानी कम पड़ेगा"}।`,
+      `${rs(c.duePaise)} falls due in the next 14 days: ${list.slice(0, 4).map((d) => `${d.title} ${rs(d.amountPaise)} (${when(d.on)})`).join(", ")}. You have ${rs(c.availablePaise)} now${enough ? "" : ", so it will fall short"}.`,
+    ),
+    card: { title: pick(lang, "देना है", "Coming due"), rows: [...list.map((d) => ({ label: `${d.title} · ${when(d.on)}`, value: rs(d.amountPaise), tone: d.on <= istDate(now) ? ("red" as const) : ("amber" as const) })), { label: pick(lang, "कुल", "Total"), value: rs(c.duePaise), tone: enough ? ("green" as const) : ("red" as const) }], link: { label: pick(lang, "पूरा पूर्वानुमान", "Full forecast"), href: "/forecast" } },
+  };
+}
+
+/** "Sunita ko reminder bhejo": the app cannot send messages itself, so it writes the message and opens WhatsApp with it ready. */
+async function remindCustomer(intent: Intent, catalog: Catalog): Promise<AssistantReply> {
+  const lang = intent.language;
+  const customers = await getCustomers();
+  const owing = customers.filter((c) => c.balancePaise > 0);
+  const m = intent.customer ? resolve(intent.customer, catalog.customers) : null;
+  const target = m?.status === "found" ? customers.find((c) => c.id === m.entry.id) : null;
+  if (!target) {
+    const top = owing.slice(0, 3);
+    if (!top.length) return { reply: pick(lang, "किसी का उधार बाकी नहीं है, किसी को याद दिलाने की ज़रूरत नहीं।", "Nobody owes you anything, so there is nobody to remind.") };
+    return {
+      reply: pick(lang, "किसे याद दिलाना है? नाम बोलिए।", "Whom should I remind? Say the name."),
+      options: top.map((c) => ({ label: `${c.name} (${rs(c.balancePaise)})`, say: pick(lang, `${c.name} को रिमाइंडर भेजो`, `Remind ${c.name}`) })),
+    };
+  }
+  if (target.balancePaise <= 0) return { reply: pick(lang, `${target.name} का कोई उधार बाकी नहीं है।`, `${target.name} has nothing pending.`) };
+  const shop = (await getStore())?.name ?? "";
+  const text = pick(
+    lang,
+    `नमस्ते ${target.name} जी, ${shop} से याद दिला रहे हैं: आपका ${rs(target.balancePaise)} उधार बाकी है। कृपया जल्द चुका दीजिए। धन्यवाद 🙏`,
+    `Hello ${target.name}, a gentle reminder from ${shop}: ${rs(target.balancePaise)} is pending on your account. Please pay when you can. Thank you 🙏`,
+  );
+  const digits = (target.phone ?? "").replace(/\D/g, "");
+  const phone = digits.length === 10 ? `91${digits}` : digits.length >= 11 ? digits : "";
+  return {
+    reply: pick(lang, `${target.name} के लिए संदेश तैयार है${phone ? "। WhatsApp खोलकर भेज दीजिए" : " (उनका नंबर दर्ज नहीं है, कॉपी करके भेजिए)"}: "${text}"`, `Message ready for ${target.name}${phone ? ". Tap to open WhatsApp and send it" : " (no mobile on file, copy it and send)"}: "${text}"`),
+    card: {
+      title: pick(lang, "उधार का संदेश", "Udhaar reminder"),
+      rows: [{ label: pick(lang, "ग्राहक", "Customer"), value: target.name }, { label: pick(lang, "बाकी", "Pending"), value: rs(target.balancePaise), tone: "amber" }, { label: pick(lang, "संदेश", "Message"), value: text }],
+      link: phone ? { label: pick(lang, "WhatsApp पर भेजिए", "Send on WhatsApp"), href: `https://wa.me/${phone}?text=${encodeURIComponent(text)}` } : { label: pick(lang, "खाता देखिए", "View ledger"), href: `/customers/${target.id}` },
+    },
+  };
+}
+
 export async function answer(intent: Intent, catalog: Catalog, now = new Date()): Promise<AssistantReply> {
   const lang = intent.language;
   switch (intent.intent) {
@@ -587,6 +756,18 @@ export async function answer(intent: Intent, catalog: Catalog, now = new Date())
       return pendingUdhar(intent);
     case "business_summary":
       return businessSummary(intent, now);
+    case "cash_balance":
+      return cashBalance(intent, now);
+    case "profit_summary":
+      return profitSummary(intent, now);
+    case "price_lookup":
+      return priceLookup(intent, catalog);
+    case "dead_stock":
+      return deadStock(intent, now);
+    case "bills_due":
+      return billsDue(intent, now);
+    case "remind_customer":
+      return remindCustomer(intent, catalog);
     case "record_sale":
     case "record_credit":
     case "record_payment":
@@ -615,7 +796,7 @@ export async function answer(intent: Intent, catalog: Catalog, now = new Date())
     case "safe_withdrawal":
       return withdrawalAnswer(intent);
     case "stock_runout":
-      return runoutAnswer(intent);
+      return runoutAnswer(intent, catalog);
     case "forecast_revenue":
       return revenueForecastAnswer(intent);
     case "greeting":

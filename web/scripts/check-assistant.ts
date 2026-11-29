@@ -2,6 +2,7 @@
 // without the database: the catalog is built from the seed data. Run: npm run assistant:check
 import { parseTextWithRules, quickAnswer, wasSaid, type Intent, type IntentName, type Item } from "../src/lib/assistant/intent";
 import { customerEntry, productEntry, resolve, supplierEntry, type Catalog } from "../src/lib/assistant/resolve";
+import { splitOperations } from "../src/lib/assistant/compound";
 import { stockBought, verifyEntry } from "../src/lib/assistant/verify";
 import { examplesFor } from "../src/lib/examples";
 import { saySizes } from "../src/lib/speech/hinglish";
@@ -252,6 +253,11 @@ const repairs: [string, string, Intent, (i: Intent) => boolean][] = [
   ["names the product the LLM left out", "Surf Excel stock se hata do", llm({ intent: "remove_product", items: [], products: ["Surf Excel"] }), (i) => i.items.length === 1],
   ["drops a reorder level that wasn't said", "Parle-G ka alert badha do", llm({ intent: "update_product", items: [item("Parle-G", null)], min_stock: 20 }), (i) => i.min_stock === null],
   ["a customer buying is not a payment", "राहुल ने ₹70 का सामान खरीदा है।", llm({ intent: "record_payment", customer: "Rahul", amount_rupees: 70 }), (i) => i.intent === "record_sale" && i.payment_method === null],
+  ["the amount that came in, after 'but'", "Sunita ne 1000 diye lekin 500 hi mile", llm({ intent: "record_payment", customer: "Sunita", amount_rupees: null }), (i) => i.intent === "record_payment" && i.amount_rupees === 500],
+  ["the amount that came in, when the LLM took the first", "Sunita ne 1000 diye lekin 500 hi mile", llm({ intent: "record_payment", customer: "Sunita", amount_rupees: 1000 }), (i) => i.amount_rupees === 500],
+  ["…and when the LLM put it in paid_rupees", "Sunita ne 1000 diye lekin 500 hi mile", llm({ intent: "record_payment", customer: "Sunita", amount_rupees: null, paid_rupees: 500 }), (i) => i.amount_rupees === 500],
+  ["one payer listed under payments", "Sunita ne 1000 diye lekin 500 hi mile", llm({ intent: "record_payment", customer: null, amount_rupees: null, payments: [{ customer: "Sunita", amount_rupees: 1000, payment_method: null }] }), (i) => i.customer === "Sunita" && i.amount_rupees === 500 && i.payments.length === 0],
+  ["a said amount is never turned into the whole balance", "Deepak ne paise diye 300", llm({ intent: "record_payment", customer: "Deepak", amount_rupees: null }), (i) => i.amount_rupees === 300],
   ["a payment stays a payment", "Deepak ne 200 rupaye diye", llm({ intent: "record_payment", customer: "Deepak", amount_rupees: 200 }), (i) => i.intent === "record_payment"],
   ["paying a supplier is not udhaar", "Sharma ko 5000 diye", llm({ intent: "record_credit", customer: "Sharma", amount_rupees: 5000 }), (i) => i.intent === "pay_supplier" && i.supplier === "Sharma Traders"],
   ["settling a supplier's udhaar is paying them", "Sharma Traders का उधार चुका दिया है।", llm({ intent: "record_payment", supplier: "Sharma Traders", customer: null }), (i) => i.intent === "pay_supplier" && i.supplier === "Sharma Traders"],
@@ -284,6 +290,50 @@ const sizes: [string, boolean, string][] = [
   ["2 kilo chawal, Parle-G, ₹70", true, "2 kilo chawal, Parle-G, ₹70"],
 ];
 for (const [text, hindi, expected] of sizes) check(saySizes(text, hindi) === expected, `voice "${text}"`, saySizes(text, hindi));
+
+// Plain questions about money and prices, and the owner's own withdrawals.
+const asked: [string, IntentName, Record<string, unknown>][] = [
+  ["Galle mein kitna paisa hai?", "cash_balance", {}],
+  ["bank mein kitna hai", "cash_balance", {}],
+  ["how much cash do I have", "cash_balance", {}],
+  ["kal ka profit kitna tha", "profit_summary", { period: "yesterday" }],
+  ["is mahine kitna kharcha hua", "profit_summary", { period: "this_month" }],
+  ["aaj ka munafa", "profit_summary", { period: "today" }],
+  ["last month ka profit", "profit_summary", { period: "last_month" }],
+  ["Cheeni ka daam kya hai", "price_lookup", { products: ["Cheeni (loose)"] }],
+  ["Maggi kitne ki hai?", "price_lookup", {}],
+  ["dead stock kitna hai", "dead_stock", {}],
+  ["kaunsa saman nahi bik raha", "dead_stock", {}],
+  ["rent kab dena hai", "bills_due", {}],
+  ["bills kab due hain", "bills_due", {}],
+  ["Mohan Singh ne kitna dena hai", "check_balance", { customer: "Mohan Singh" }],
+  ["Sunita ko reminder bhejo", "remind_customer", { customer: "Sunita Verma" }],
+  ["ghar ke liye 2000 nikale", "record_withdrawal", { amount_rupees: 2000 }],
+  ["5000 ghar le gaya UPI se", "record_withdrawal", { amount_rupees: 5000, payment_method: "upi" }],
+  ["kitna paisa nikal sakta hoon", "safe_withdrawal", {}],
+];
+for (const [text, intent, fields] of asked) {
+  const got = parseTextWithRules(text, catalog);
+  const wrong = Object.entries(fields).filter(([k, v]) => JSON.stringify(got[k as keyof typeof got]) !== JSON.stringify(v));
+  check(got.intent === intent && !wrong.length, `asked "${text}" → ${intent}`, `${got.intent} ${JSON.stringify({ period: got.period, customer: got.customer, amount: got.amount_rupees })}`);
+}
+
+// One message, several entries: split so none is dropped. Item lists and shared words stay together.
+const splits: [string, number][] = [
+  ["Sharma ko 5000 diye aur 20 kilo cheeni aayi", 2],
+  ["Sunita ko 200 udhaar aur Mohan Singh ne 300 diye", 2],
+  ["bijli ka bill 2500 diya aur ghar ke liye 2000 nikale", 2],
+  ["2 kilo cheeni aur 3 maggi becha, cash", 1],
+  ["Sunita ko 2 kilo atta aur 1 kilo dal udhaar", 1],
+  ["Sunita ne 200 aur Deepak ne 500 diye", 1],
+  ["Sunita aur Deepak ne apna udhaar chuka diya", 1],
+  ["Parle-G aur Maggi kitni bachi hai", 1],
+  ["Maggi ka stock 30 kar do", 1],
+];
+for (const [text, n] of splits) {
+  const got = splitOperations(text, catalog);
+  check(got.length === n, `split "${text}" → ${n} ${n > 1 ? "entries" : "entry"}`, JSON.stringify(got));
+}
 
 // Buying goods vs asking what to buy: "I purchased cheeni" is stock in, never the whole purchase plan.
 {
