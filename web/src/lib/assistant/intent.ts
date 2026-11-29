@@ -33,12 +33,18 @@ export const INTENTS = [
   "remove_product",
   "undo_entry",
   "pay_supplier",
+  "record_expense",
+  "owner_withdrawal",
   // Predictions (Stage 4)
   "forecast_revenue",
   "stock_runout",
   "restock_suggestions",
   "cash_forecast",
   "purchase_plan",
+  // Decisions: today's actions, whom to collect from, and what-if surprises
+  "morning_briefing",
+  "collections",
+  "what_if",
   // Answers to a preview card ("haan, save karo" / "nahi, rehne do")
   "confirm",
   "cancel",
@@ -101,6 +107,18 @@ export const IntentSchema = z.object({
   days_ago: z.number().nullable(),
   /** add_stock: the bill is to be paid in this many days ("10 din baad denge" 10, "agle hafte" 7); null if not said. */
   due_in_days: z.number().nullable(),
+  /** record_expense: what the money was spent on. */
+  expense_category: z.enum(["rent", "electricity", "salary", "transport", "delivery", "packaging", "maintenance", "other"]).nullable(),
+  /** what_if: the supplier's demand or offer comes in this many days ("kal" 1, "aaj" 0). */
+  in_days: z.number().nullable(),
+  /** what_if: a distributor's discount, in percent ("10% chhoot" 10). */
+  discount_pct: z.number().nullable(),
+  /** what_if: udhaar (the named customer's, or everyone's) comes this many days late. */
+  late_days: z.number().nullable(),
+  /** what_if: sales fall by this many percent. */
+  sales_down_pct: z.number().nullable(),
+  /** what_if: money taken out for home. */
+  withdrawal_rupees: z.number().nullable(),
 });
 export type Intent = z.infer<typeof IntentSchema>;
 
@@ -149,6 +167,19 @@ Intents:
 - cash_forecast: will money run short in the coming days. "Agle hafte paisa kam padega?", "Rent ke time paisa hoga?", "Cash kab kam hoga?"
 - purchase_plan: what to buy with a budget, or how much can be spent on stock safely. "10000 mein kya kharidun?" (amount_rupees 10000),
   "Kitne ka maal le sakta hoon?", "Kal kitna kharch kar sakta hoon?" (amount_rupees null)
+- record_expense: the shop paid a running cost (not a supplier, not a customer). "300 bijli ka bill diya" (electricity), "Rent 12000 de diya" (rent),
+  "Raju ki salary 8000 di" (salary), "Auto ka bhada 150" (transport), "Thailiyan 200 ki aayi" (packaging), "Fridge repair 500" (maintenance).
+  amount_rupees = the amount, expense_category as shown, payment_method if said.
+- owner_withdrawal: the owner took money out for home or personal use. "Ghar ke liye 2000 nikale", "Galle se 1000 liye apne kharch ke liye". amount_rupees, payment_method (upi = from the bank) if said.
+- morning_briefing: what to do today. "Aaj kya karna chahiye?", "Aaj ka kaam batao", "What should I do today?"
+- collections: whom to collect udhaar from first. "Kisse paise lene hain?", "Kis se udhaar maangu?", "Who should I collect from?"
+  (pending_udhar is the full list of who owes; collections is whom to call first.)
+- what_if: a possible surprise or offer, to see what it does to cash. Not something that happened.
+  "Sharma kal 8000 maang raha hai" (supplier "Sharma", amount_rupees 8000, in_days 1),
+  "Distributor 20000 ka maal 10% chhoot pe de raha hai, lun?" (supplier if named, amount_rupees 20000, discount_pct 10),
+  "Mohan ka payment late hoga" (customer "Mohan", late_days 14 unless said), "Udhaar 7 din late aaye to?" (late_days 7),
+  "Sale 20% kam ho gayi to?" (sales_down_pct 20), "Agar ghar ke liye 5000 nikalun to?" (withdrawal_rupees 5000).
+  Several can be said together; fill each.
 - confirm: yes to the entry the assistant just showed ("haan", "theek hai, save karo", "sahi hai"). cancel: no ("nahi", "rehne do", "cancel").
   Anything that changes the entry ("tel bhi jodo", "3 nahi 2 kilo", "UPI se tha") is NOT confirm: output the full corrected entry (e.g. record_sale with every item).
   A correction instead ("nahi, 3 kilo", "UPI se tha") is the same entry intent again with the full corrected details.
@@ -174,7 +205,8 @@ Fields:
 - update_product: put the product in items (one item) with price_rupees = new selling price and cost_rupees = new buying price,
   only those said. min_stock: the new reorder level if said. new_name: the new name if renamed. All other intents: these null.
 - entry_kind (undo_entry only): "sale" (a bill), "credit" (udhaar), "payment" (money received or paid), "delivery" (goods from a supplier), or null.
-- days_ago (pay_supplier only) and due_in_days (add_stock only): as described above; null when not said.`;
+- days_ago (pay_supplier only) and due_in_days (add_stock only): as described above; null when not said.
+- expense_category (record_expense only); in_days, discount_pct, late_days, sales_down_pct, withdrawal_rupees (what_if only): null otherwise.`;
 }
 
 /** How many recent messages go to the LLM word for word; older ones are folded into a summary. */
@@ -358,7 +390,7 @@ function changeOfRecord(t: string, tokens: string[], products: Mention[], items:
 /** Guess the intent and entry details from keywords and the names found in the text. */
 export function parseWithRules(text: string, found: { products: Mention[]; customer: string | null; supplier: string | null }): Intent {
   // Keep decimals and "₹500" through normalisation: "2.5" → "2point5", "₹500" → "rs 500", "1,500" → "1500".
-  const prepared = text.replace(/(\d),(?=\d{3}\b)/g, "$1").replace(/(\d)\.(\d)/g, "$1point$2").replace(/₹\s*/g, " rs ");
+  const prepared = text.replace(/(\d),(?=\d{3}\b)/g, "$1").replace(/(\d)\.(\d)/g, "$1point$2").replace(/₹\s*/g, " rs ").replace(/%/g, " percent ");
   const t = normalize(prepared);
   const tokens = t.split(" ");
   const english = !/[ऀ-ॿ]/.test(text) && !any(t, ["hai", "ka", "ki", "ke", "kitna", "kitni", "kya", "aaj", "kal", "batao", "dikhao", "diya", "diye", "becha", "aaya", "aayi", "se", "ek", "do", "aur", "mein", "ko", "ne", "udhaar", "udhar", "baaki", "nahi", "haan", "karo", "hatao", "pichli", "pichla", "aakhri", "dena", "denge", "dunga", "maal"]);
@@ -410,6 +442,7 @@ export function parseWithRules(text: string, found: { products: Mention[]; custo
     period: periods[0] ?? null, date: null, compare_to: periods[1] ?? null,
     items: [], amount_rupees: null, paid_rupees: null, payment_method: null, supplier: null, phone: null, stock_change: null,
     new_name: null, min_stock: null, entry_kind: null, days_ago: null, due_in_days: null,
+    expense_category: null, in_days: null, discount_pct: null, late_days: null, sales_down_pct: null, withdrawal_rupees: null,
   };
   const entry = { items, amount_rupees: amounts[0] ?? null, payment_method, customer, supplier: found.supplier, phone: t.match(/\b[6-9]\d{9}\b/)?.[0] ?? null };
 
@@ -419,6 +452,8 @@ export function parseWithRules(text: string, found: { products: Mention[]; custo
   const udhar = any(t, ["udhaar", "udhar", "udhari", "baaki", "baki", "bakaya", "credit", "owe", "owes", "khata", "khaate", "dena"]);
   const question = any(t, ["kitna", "kitni", "kitne", "kya", "how", "what", "kaun", "kis", "batao", "dikhao", "show", "tell", "kab"]);
 
+  const decision = decisionOf(t, tokens, amounts, found, customer, base);
+  if (decision) return decision;
   if (!items.length && !found.customer && any(t, ["kam padega", "kam padegi", "kam pad jayega", "paisa hoga", "paise honge", "paisa bachega", "cash kab", "run out of cash", "cash forecast", "short of cash"])) return { ...base, intent: "cash_forecast" };
   // Money questions before the sales words: "kitna kamaya" is profit, "galle mein kitna" is cash.
   if (question && !items.length && !found.customer && !(udhar && !any(t, ["galle", "galla", "bank"]))) {
@@ -465,6 +500,57 @@ export function parseWithRules(text: string, found: { products: Mention[]; custo
   if (any(t, ["namaste", "namaskar", "hello", "hi", "hey", "thanks", "thank you", "dhanyavaad", "shukriya"])) return { ...base, intent: "greeting" };
   if (any(t, ["help", "madad", "kya kar sakte", "what can you"])) return { ...base, intent: "help" };
   return base;
+}
+
+const EXPENSE_WORDS: [NonNullable<Intent["expense_category"]>, string[]][] = [
+  ["electricity", ["bijli", "light ka bill", "electricity", "current ka bill"]],
+  ["rent", ["kiraya", "kiraaya", "rent"]],
+  ["salary", ["salary", "tankhwah", "tankhah", "pagaar", "wages"]],
+  ["transport", ["bhada", "bhaada", "auto", "rickshaw", "transport", "gaadi", "petrol", "diesel"]],
+  ["packaging", ["thaili", "thailiyan", "polythene", "packing", "packaging", "carry bag"]],
+  ["maintenance", ["repair", "marammat", "theek karwaya", "mistri"]],
+];
+const PERCENT = (tokens: string[]) => {
+  const i = tokens.findIndex((w, n) => ["percent", "pratishat", "pc", "taka"].includes(tokens[n + 1] ?? "") && numberOf(w) !== null);
+  return i >= 0 ? numberOf(tokens[i]) : null;
+};
+
+/** Briefing, collections, what-ifs, expenses and the owner's withdrawals. */
+function decisionOf(t: string, tokens: string[], amounts: number[], found: { products: Mention[]; customer: string | null; supplier: string | null }, customer: string | null, base: Intent): Intent | null {
+  if (any(t, ["kya karna chahiye", "kya karna hai", "kya karun", "kya karu", "aaj ka kaam", "aaj ke kaam", "briefing", "what should i do", "to do today"])) return { ...base, intent: "morning_briefing" };
+  if (any(t, ["kisse paise", "kis se paise", "kisse lena", "kis se lena", "kisse maangu", "kis se maangu", "kisse udhaar", "kis se udhaar", "kisko phone", "wasool", "vasool", "who should i collect", "collect from"])) return { ...base, intent: "collections" };
+  const withdraw = any(t, ["ghar ke liye", "ghar kharch", "apne liye", "apne kharch", "personal", "for home", "nikale", "nikaale", "nikala", "nikaala", "withdraw", "nikalun", "nikaalun"]);
+  const hypothetical = any(t, ["maang raha", "maang rahe", "mang raha", "mang rahe", "maangega", "maangenge", "what if", "agar", "to kya", "toh kya", "ho gayi to", "ho gaya to", "late hoga", "late aaye", "der se", "de raha hai", "de rahe hai", "offer", "chhoot", "chhut", "discount", "scheme", "nikalun", "nikaalun", "lun kya", "loon kya"]);
+  if (hypothetical) {
+    const discount = any(t, ["chhoot", "chhut", "discount", "offer", "scheme", "percent"]) ? PERCENT(tokens) : null;
+    const lateN = tokens.findIndex((w, n) => (w === "din" || w === "days") && ["late", "der"].includes(tokens[n + 1] ?? ""));
+    const late = any(t, ["late", "der se", "nahi dega", "nahi denge", "nahi aayega"]) ? (lateN > 0 ? numberOf(tokens[lateN - 1]) : 14) : null;
+    const salesDown = any(t, ["sale", "sales", "bikri"]) && any(t, ["kam", "down", "gir", "girti", "drop"]) ? PERCENT(tokens) ?? 20 : null;
+    const money = amounts.filter((a) => a !== discount && a !== salesDown && a !== late && a >= 100);
+    const takeOut = withdraw && money.length ? Math.max(...money) : null;
+    const supplierMoney = !takeOut && money.length ? Math.max(...money) : null;
+    const inDays = any(t, ["parson", "parso"]) ? 2 : any(t, ["kal", "tomorrow"]) ? 1 : any(t, ["aaj", "today", "abhi"]) ? 0 : null;
+    if (supplierMoney || late || salesDown || takeOut) {
+      return {
+        ...base,
+        intent: "what_if",
+        supplier: found.supplier ?? (any(t, ["distributor", "supplier", "company"]) ? "distributor" : null),
+        customer: late ? (found.customer ?? customer) : null,
+        amount_rupees: supplierMoney,
+        in_days: inDays,
+        discount_pct: discount,
+        late_days: late,
+        sales_down_pct: salesDown,
+        withdrawal_rupees: takeOut,
+      };
+    }
+  }
+  if (found.products.length || found.supplier || !amounts.length) return null;
+  const paidWords = any(t, ["diya", "diye", "di", "de diya", "bhara", "bhar diya", "paid", "kharch", "kharcha", "lage", "laga", "aaya", "aayi", "bill"]);
+  if (withdraw && !found.customer) return { ...base, intent: "owner_withdrawal", amount_rupees: Math.max(...amounts), payment_method: any(t, ["upi", "bank", "online"]) ? "upi" : any(t, ["cash", "galle", "galla"]) ? "cash" : null };
+  const category = EXPENSE_WORDS.find(([, words]) => any(t, words))?.[0];
+  if (category && paidWords && !found.customer) return { ...base, intent: "record_expense", amount_rupees: Math.max(...amounts), expense_category: category, payment_method: any(t, ["upi", "online", "gpay", "paytm", "phonepe"]) ? "upi" : any(t, ["cash", "nakad"]) ? "cash" : null };
+  return null;
 }
 
 /** The keyword parser with names looked up in the shop's catalog. */

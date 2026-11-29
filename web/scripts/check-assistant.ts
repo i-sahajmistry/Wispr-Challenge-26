@@ -156,6 +156,34 @@ for (const [text, intent, fields] of supplierCases) {
   check(got.intent === intent && !wrong.length, `supplier "${text}"`, `${got.intent} ${JSON.stringify(view)}`);
 }
 
+// The CFO: today's actions, whom to collect from, what-ifs, expenses and money taken home.
+type CfoFields = Partial<{ supplier: string | null; customer: string | null; amount: number | null; in_days: number | null; discount: number | null; late: number | null; down: number | null; take: number | null; category: string | null; method: string | null }>;
+const cfoCases: [string, IntentName, CfoFields][] = [
+  ["Aaj kya karna chahiye?", "morning_briefing", {}],
+  ["What should I do today?", "morning_briefing", {}],
+  ["Kisse paise lene hain?", "collections", {}],
+  ["Kis se udhaar maangu?", "collections", {}],
+  ["Sharma kal 8000 maang raha hai", "what_if", { supplier: "Sharma Traders", amount: 8000, in_days: 1, late: null }],
+  ["Sharma kal 8,000 maang raha hai, aur Mohan ka payment late hoga", "what_if", { supplier: "Sharma Traders", amount: 8000, in_days: 1, late: 14, customer: "Mohan" }],
+  ["Distributor 20000 ka maal 10% chhoot pe de raha hai, lun?", "what_if", { amount: 20000, discount: 10 }],
+  ["Agarwal 15000 ka maal 8 percent discount pe de raha hai", "what_if", { supplier: "Agarwal Wholesale", amount: 15000, discount: 8 }],
+  ["Udhaar 7 din late aaye to?", "what_if", { late: 7, amount: null }],
+  ["Sale 20% kam ho gayi to kya hoga?", "what_if", { down: 20 }],
+  ["Agar ghar ke liye 5000 nikalun to?", "what_if", { take: 5000, amount: null }],
+  ["300 bijli ka bill diya", "record_expense", { amount: 300, category: "electricity" }],
+  ["Rent 12000 de diya UPI se", "record_expense", { amount: 12000, category: "rent", method: "upi" }],
+  ["Auto ka bhada 150 diya", "record_expense", { amount: 150, category: "transport" }],
+  ["Ghar ke liye 2000 nikale", "owner_withdrawal", { amount: 2000 }],
+  ["Sharma ko 5000 diye", "pay_supplier", {}],
+  ["Sunita ne 200 rupaye diye", "record_payment", {}],
+];
+for (const [text, intent, fields] of cfoCases) {
+  const got = parseTextWithRules(text, catalog);
+  const view = { supplier: got.supplier, customer: got.customer, amount: got.amount_rupees, in_days: got.in_days, discount: got.discount_pct, late: got.late_days, down: got.sales_down_pct, take: got.withdrawal_rupees, category: got.expense_category, method: got.payment_method };
+  const wrong = Object.entries(fields).filter(([k, v]) => JSON.stringify(view[k as keyof typeof view]) !== JSON.stringify(v));
+  check(got.intent === intent && !wrong.length, `cfo "${text}"`, `${got.intent} ${JSON.stringify(view)}`);
+}
+
 // Names: a first name two customers share stays as said (the draft then offers both); a
 // customer's surname is not a supplier ("Sunita Verma" vs Verma FMCG).
 const sameNames: [string, IntentName, string | null, string | null][] = [

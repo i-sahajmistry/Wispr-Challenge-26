@@ -15,6 +15,7 @@ import { getCashPosition, getPeriodBooks } from "@/lib/engine/books";
 import { getForecast } from "@/lib/engine/forecast";
 import { getPlan } from "@/lib/engine/plan";
 import { addDays, istDate, istDayStart } from "@/lib/time";
+import { collections, morningBriefing, whatIf } from "./cfo";
 import type { Intent, Period } from "./intent";
 import { resolve, type Catalog, type CatalogEntry } from "./resolve";
 
@@ -662,6 +663,7 @@ async function purchasePlan(intent: Intent, now: Date): Promise<AssistantReply> 
 }
 
 export const EXAMPLES: Option[] = [
+  { label: "Aaj kya karna chahiye?", say: "Aaj kya karna chahiye?" },
   { label: "Aaj kitni sale hui?", say: "Aaj kitni sale hui?" },
   { label: "Kya khatam hone wala hai?", say: "Kya khatam hone wala hai?" },
   { label: "Kis kis ka udhaar baaki hai?", say: "Kis kis ka udhaar baaki hai?" },
@@ -724,11 +726,17 @@ export async function answer(intent: Intent, catalog: Catalog, now = new Date())
       return restockSuggestions(intent, catalog, now);
     case "purchase_plan":
       return purchasePlan(intent, now);
+    case "morning_briefing":
+      return morningBriefing(intent, now);
+    case "collections":
+      return collections(intent, now);
+    case "what_if":
+      return whatIf(intent, catalog, now);
     case "greeting":
       return { reply: pick(lang, "Namaste! Boliye, dukaan ka kya hisaab dekhna hai?", "Namaste! What would you like to know about the shop?"), options: EXAMPLES };
     case "help":
       return {
-        reply: pick(lang, "Main aapki dukaan ki sale, munafa, galle ka paisa, stock aur udhaar bata sakta hoon, aage ka andaaza aur kya kharidna hai bata sakta hoon, aur entry likh, badal ya hata sakta hoon. Jaise: kal kitna kamaya, 10000 mein kya kharidun, ya pichli entry cancel karo.", "I can tell you your sales, profit, cash, stock and udhaar, forecast what's coming and what to buy, and write, change or take back entries. For example: yesterday's profit, what to buy with 10,000, or cancel the last entry."),
+        reply: pick(lang, "Main aapki dukaan ki sale, munafa, galle ka paisa, stock aur udhaar bata sakta hoon, aage ka andaaza aur kya kharidna hai bata sakta hoon, aur entry likh, badal ya hata sakta hoon. Jaise: aaj kya karna chahiye, kal kitna kamaya, 10000 mein kya kharidun, Sharma kal 8000 maange to kya hoga, ya 300 bijli ka bill diya.", "I can tell you your sales, profit, cash, stock and udhaar, forecast what's coming and what to buy, and write, change or take back entries. For example: what to do today, yesterday's profit, what to buy with 10,000, what if Sharma wants 8,000 tomorrow, or paid 300 for electricity."),
         options: EXAMPLES,
       };
     default:

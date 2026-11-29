@@ -9,6 +9,8 @@ export type ActionKind = "collect" | "restock" | "overstock" | "crunch" | "pay" 
 export type Action = {
   kind: ActionKind;
   title: string;
+  /** The same action said in Hinglish, for voice replies. */
+  hi: string;
   /** The numbers behind it. */
   why: string;
   amountPaise: number;
@@ -35,6 +37,15 @@ const day = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en
 const list = (names: string[], more: number) => (more > 0 ? `${names.join(", ")} +${more} more` : names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]);
 const short = (name: string) => name.replace(/\s*\(.*\)$/, "");
 
+const hiList = (names: string[], more: number) => (more > 0 ? `${names.join(", ")} aur ${more} aur` : names.length > 1 ? `${names.slice(0, -1).join(", ")} aur ${names.at(-1)}` : names[0]);
+
+/** Late payers, and balances that would take a customer over 3 weeks to clear at their own pace. */
+export const behindOnUdhaar = (c: BriefingInput["customers"][number]) => c.late || (c.owedPaise >= 100_000 && c.owedPaise > 21 * c.repaidPerDayPaise);
+
+/** Whom to ask for udhaar first: late payers, then the biggest balances. */
+export const toCollect = (customers: BriefingInput["customers"]) =>
+  customers.filter((c) => behindOnUdhaar(c) && c.owedPaise >= 50_000).sort((a, b) => Number(b.late) - Number(a.late) || b.owedPaise - a.owedPaise);
+
 export function briefing(i: BriefingInput, limit = 5): Action[] {
   const out: Action[] = [];
   const crunch = i.cash.crunch;
@@ -47,6 +58,7 @@ export function briefing(i: BriefingInput, limit = 5): Action[] {
     out.push({
       kind: "crunch",
       title: `Cash runs low on ${day(crunch.day)}: hold extra buying`,
+      hi: `${day(crunch.day)} ko paisa cushion se ${rs(gap)} kam ho jayega, tab tak gair-zaroori maal mat lijiye`,
       why: `${rs(crunch.paise)} left that night, ${rs(gap)} under your ${rs(i.cash.bufferPaise)} cushion${causes.length ? `, when ${list(causes, 0)} ${causes.length > 1 ? "are" : "is"} due` : ""}.`,
       amountPaise: gap,
       href: "/forecast",
@@ -57,8 +69,7 @@ export function briefing(i: BriefingInput, limit = 5): Action[] {
 
   // Udhaar to collect: late payers, and balances that would take them over 3 weeks to clear at
   // their own pace. More urgent when cash runs low soon.
-  const behind = (c: BriefingInput["customers"][number]) => c.late || (c.owedPaise >= 100_000 && c.owedPaise > 21 * c.repaidPerDayPaise);
-  const late = i.customers.filter((c) => behind(c) && c.owedPaise >= 50_000).sort((a, b) => Number(b.late) - Number(a.late) || b.owedPaise - a.owedPaise);
+  const late = toCollect(i.customers);
   if (late.length) {
     const top = late.slice(0, 3);
     const total = sum(top.map((c) => c.owedPaise));
@@ -66,6 +77,7 @@ export function briefing(i: BriefingInput, limit = 5): Action[] {
     out.push({
       kind: "collect",
       title: `Collect ${rs(total)} udhaar from ${list(top.map((c) => c.name), late.length - top.length)}`,
+      hi: `${hiList(top.map((c) => c.name), late.length - top.length)} se ${rs(total)} udhaar maangiye`,
       why: `${top[0].name} owes ${rs(top[0].owedPaise)}${since !== null ? ` and last paid ${since} days ago` : " and hasn't paid yet"}.`,
       amountPaise: total,
       href: top.length === 1 ? `/customers/${top[0].id}` : "/customers",
@@ -88,6 +100,7 @@ export function briefing(i: BriefingInput, limit = 5): Action[] {
     out.push({
       kind: "pay",
       title: `Pay ${short(supplier)} ${rs(g.owed)} ${d < 0 ? "(overdue)" : d === 0 ? "today" : `by ${day(g.on)}`}`,
+      hi: `${short(supplier)} ko ${rs(g.owed)} ${d < 0 ? "dena tha, der ho gayi hai" : d === 0 ? "aaj dena hai" : d === 1 ? "kal tak dena hai" : `${day(g.on)} tak dena hai`}`,
       why: d < 0 ? `Due since ${day(g.on)}. Paying keeps your credit with them.` : "Paying on time keeps your credit days with them.",
       amountPaise: g.owed,
       href: "/suppliers",
@@ -112,6 +125,7 @@ export function briefing(i: BriefingInput, limit = 5): Action[] {
     out.push({
       kind: "restock",
       title: `Order ${list(soon.slice(0, 2).map((f) => short(f.name)), soon.length - 2)} for ${day(first.nextDelivery!)}`,
+      hi: `${soon.length > 2 ? `${soon.slice(0, 2).map((f) => short(f.name)).join(", ")} aur ${soon.length - 2} aur cheezein` : hiList(soon.map((f) => short(f.name)), 0)} ${day(first.nextDelivery!)} ki delivery ke liye mangwaiye, lagbhag ${rs(cost)}`,
       why: `${short(first.name)} ${first.runsOutOn ? `runs out ${day(first.runsOutOn)}` : "is running low"}. About ${rs(risk)} profit at risk; the order costs ${rs(cost)}.`,
       amountPaise: cost,
       href: "/plan",
@@ -127,6 +141,7 @@ export function briefing(i: BriefingInput, limit = 5): Action[] {
     out.push({
       kind: "overstock",
       title: `Don't buy ${short(f.name)} this week`,
+      hi: `${short(f.name)} is hafte mat lijiye, ${f.coverDays === null ? "bik nahi raha" : `${Math.round(f.coverDays)} din ka stock pada hai`}`,
       why: `${f.coverDays === null ? "Not selling" : `${Math.round(f.coverDays)} days of stock`} on the shelf: ${rs(f.excess!.lockedPaise)} stuck in it${excess.length > 1 ? ` (${excess.length - 1} more items too)` : ""}.`,
       amountPaise: sum(excess.map((x) => x.excess!.lockedPaise)),
       href: "/forecast",
@@ -142,6 +157,7 @@ export function briefing(i: BriefingInput, limit = 5): Action[] {
     out.push({
       kind: "expiry",
       title: `Sell ${short(f.name)} fast: ${Math.round(f.expiry.units)} ${f.unit}${f.expiry.units >= 2 ? "s" : ""} may expire`,
+      hi: `${short(f.name)} jaldi bechiye, ${rs(f.expiry.costPaise)} ka maal ${day(f.expiry.on)} tak kharab ho sakta hai`,
       why: `By ${day(f.expiry.on)}, ${rs(f.expiry.costPaise)} of it may go unsold. A small discount now saves most of it.`,
       amountPaise: f.expiry.costPaise,
       href: "/forecast",

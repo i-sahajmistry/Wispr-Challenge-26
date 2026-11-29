@@ -4,7 +4,7 @@ import { backtest, deliveries, forecastProduct, type ProductHistory } from "../s
 import { briefing } from "../src/lib/engine/decisions";
 import { bestBasket, expectedSales, idealBasket, productOptions, type ProductOptions } from "../src/lib/engine/optimizer";
 import { buildMoneyPanel, buildPnl, fixedAllocation, type FlowRow } from "../src/lib/engine/profit";
-import { applyScenario, collectionCalls, verdictOf, withCalls } from "../src/lib/engine/scenario";
+import { applyScenario, collectionCalls, offerValue, verdictOf, withCalls, withOffer } from "../src/lib/engine/scenario";
 import { FLAT, dayList, learnSeasonality, weekdayOf } from "../src/lib/engine/seasonality";
 import { addDays, addMonths, daysInMonth } from "../src/lib/time";
 import { seedHistory } from "./engine-fixture";
@@ -177,6 +177,14 @@ check(collectionCalls(people, 450_000, "b").every((c) => c.id !== "b") && collec
 const one = collectionCalls([{ id: "c1", name: "A", owedPaise: 100_000, late: false }], 50_000);
 const called = projectCash(withCalls(cashIn, one, ids, 1));
 check(called.days[1].collectionsPaise >= one[0].expectPaise && called.days.reduce((s, d) => s + d.collectionsPaise, 0) === 100_000, "called money comes tomorrow; never more than they owe", String(called.days.reduce((s, d) => s + d.collectionsPaise, 0)));
+
+// Distributor offers: discount vs extra stock, and the usual orders it replaces
+const v = offerValue(2_000_000, 10, 1_500_000);
+check(v.payPaise === 1_800_000 && v.savedPaise === 200_000 && v.extraPaise === 500_000 && v.holdingPaise === 112_500 && v.gainPaise === 87_500, "₹20,000 at 10% off with ₹15,000 selling in a month: pay ₹18,000, save ₹2,000, ₹1,125 lost on extra stock", JSON.stringify(v));
+check(offerValue(1_000_000, 2, 0).gainPaise < 0, "a small discount on stock that won't sell is a loss");
+const taken = projectCash(withOffer(cashIn, { on: addDays(today, 1), title: "Offer", amountPaise: 900_000 }, new Map([["Sharma", 500_000]])));
+const usual = cash.days.reduce((s, d) => s + d.restockPaise, 0);
+check(taken.days[1].billsPaise === 900_000 && taken.days.reduce((s, d) => s + d.restockPaise, 0) === usual - 500_000, "offer paid once; usual orders shrink by the goods it covers", `${taken.days[1].billsPaise} ${usual} ${taken.days.reduce((s, d) => s + d.restockPaise, 0)}`);
 
 // Morning briefing
 const acts = briefing({

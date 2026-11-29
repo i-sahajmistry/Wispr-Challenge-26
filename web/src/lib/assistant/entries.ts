@@ -5,14 +5,16 @@ import { formatINR as inr, lineTotalPaise, roundQty } from "@/lib/money";
 import { addCustomer, getCustomerBalance, recordCredit, recordPayment, removeLedgerEntry } from "@/lib/services/customers";
 import { ServiceError } from "@/lib/services/errors";
 import { addProduct, addStock, reduceStock, removeProduct, setStock, updateProduct, type ProductChanges } from "@/lib/services/inventory";
-import { recordSupplierPayment } from "@/lib/services/cash";
+import { getFixedCosts } from "@/lib/engine/books";
+import { payObligation, recordCashEntry, recordSupplierPayment } from "@/lib/services/cash";
+import { recordExpense } from "@/lib/services/expenses";
 import { recordPurchase } from "@/lib/services/purchases";
 import { cancelPurchase, removeSupplierPayment, supplierBalance } from "@/lib/services/suppliers";
 import { moneyIn } from "@/lib/payCheck";
 import { addDays, istDate, istDayStart } from "@/lib/time";
 import { cancelSale, priceBill, recordSale } from "@/lib/services/sales";
 import { pick, qty, rs, spoken, type AssistantReply, type Card, type Lang, type Option } from "./answer";
-import type { Intent, IntentName, Item } from "./intent";
+import { wasSaid, type Intent, type IntentName, type Item } from "./intent";
 import { resolve, type Catalog, type CatalogEntry } from "./resolve";
 import { normalize } from "./text";
 
@@ -37,11 +39,15 @@ export type Action =
   | { type: "product_remove"; lang: Lang; productId: string; name: string }
   | { type: "undo"; lang: Lang; target: "sale" | "ledger"; id: string; customerId: string | null; customerName: string | null; what: string }
   | { type: "supplier_payment"; lang: Lang; supplierId: string; supplierName: string; amountPaise: number; method: "cash" | "upi"; at: string | null }
-  | { type: "supplier_undo"; lang: Lang; kind: "payment" | "delivery"; id: string; supplierId: string; supplierName: string; what: string };
+  | { type: "supplier_undo"; lang: Lang; kind: "payment" | "delivery"; id: string; supplierId: string; supplierName: string; what: string }
+  | { type: "expense"; lang: Lang; category: ExpenseCategory; title: string; amountPaise: number; method: "cash" | "upi"; obligationId: string | null }
+  | { type: "withdrawal"; lang: Lang; amountPaise: number; method: "cash" | "upi" };
+
+type ExpenseCategory = NonNullable<Intent["expense_category"]>;
 
 export type Draft = { action: Action; preview: AssistantReply } | { reply: AssistantReply };
 
-export const WRITE_INTENTS = new Set(["record_sale", "record_credit", "record_payment", "add_stock", "adjust_stock", "add_customer", "add_product", "update_product", "remove_product", "undo_entry", "pay_supplier"]);
+export const WRITE_INTENTS = new Set(["record_sale", "record_credit", "record_payment", "add_stock", "adjust_stock", "add_customer", "add_product", "update_product", "remove_product", "undo_entry", "pay_supplier", "record_expense", "owner_withdrawal"]);
 
 const paise = (rupees: number) => Math.round(rupees * 100);
 
@@ -841,6 +847,82 @@ async function draftPaySupplier(intent: Intent, catalog: Catalog, text: string):
   };
 }
 
+const EXPENSE_LABEL: Record<ExpenseCategory, [string, string]> = {
+  rent: ["Kiraya", "Rent"],
+  electricity: ["Bijli ka bill", "Electricity bill"],
+  salary: ["Salary", "Salary"],
+  transport: ["Bhada / transport", "Transport"],
+  delivery: ["Delivery", "Delivery"],
+  packaging: ["Thailiyan / packing", "Packaging"],
+  maintenance: ["Repair", "Repairs"],
+  other: ["Doosra kharcha", "Other expense"],
+};
+
+/** Money said for an entry must really have been said, not worked out by the LLM. */
+function saidAmount(intent: Intent, text: string): number | null {
+  const r = intent.amount_rupees;
+  return r && r > 0 && wasSaid(r, text) ? paise(r) : null;
+}
+
+/** "300 bijli ka bill diya": a running cost. Rent, salary and electricity also tick off that month's bill. */
+async function draftExpense(intent: Intent, text: string): Promise<Draft> {
+  const lang = intent.language;
+  const amountPaise = saidAmount(intent, text);
+  if (!amountPaise) return { reply: { reply: pick(lang, "Kitne ka kharcha tha? Rakam boliye, jaise: 300 bijli ka bill diya.", "How much was it? Say the amount, like: paid 300 for electricity.") } };
+  const category: ExpenseCategory = intent.expense_category ?? "other";
+  const method = intent.payment_method === "upi" ? "upi" : "cash";
+  const have = await moneyIn(method);
+  if (amountPaise > have) {
+    const other = method === "cash" ? "UPI" : "cash";
+    return { reply: { reply: pick(lang, `${method === "cash" ? "Galle" : "Bank (UPI)"} mein sirf ${rs(have)} hai. ${other} se diya ho to boliye.`, `The ${method === "cash" ? "drawer" : "bank (UPI)"} has only ${rs(have)}. If you paid by ${other}, say so.`) } };
+  }
+  // Rent, salary or electricity on the list of monthly bills: paying it moves that bill to next month.
+  const kind = category === "rent" || category === "salary" || category === "electricity" ? category : null;
+  // Only a payment of most of the bill counts as paying it; a small amount is just an expense.
+  const bill = kind ? (await getFixedCosts()).find((f) => f.kind === kind && amountPaise >= f.amountPaise * 0.5) : undefined;
+  const [hi, en] = EXPENSE_LABEL[category];
+  const how = method === "upi" ? "UPI" : "cash";
+  const billNote = bill ? pick(lang, ` Yeh "${bill.title}" ka payment maana jayega (${rs(bill.amountPaise)}, due ${bill.nextDueOn.slice(8)}/${bill.nextDueOn.slice(5, 7)}).`, ` This counts as paying "${bill.title}" (${rs(bill.amountPaise)}, due ${bill.nextDueOn.slice(8)}/${bill.nextDueOn.slice(5, 7)}).`) : "";
+  return {
+    action: { type: "expense", lang, category, title: bill?.title ?? en, amountPaise, method, obligationId: bill?.id ?? null },
+    preview: {
+      reply: pick(lang, `${hi}: ${rs(amountPaise)} ${how} se diya?${billNote} ${SAVE_Q(lang)}`, `${en}: ${rs(amountPaise)} paid by ${how}?${billNote} ${SAVE_Q(lang)}`),
+      card: {
+        title: pick(lang, "Kharcha", "Expense"),
+        rows: [
+          { label: pick(lang, "Kis cheez ka", "For"), value: bill?.title ?? pick(lang, hi, en) },
+          { label: pick(lang, "Rakam", "Amount"), value: `${rs(amountPaise)} (${how})`, tone: "amber" },
+          { label: pick(lang, `${method === "cash" ? "Galle" : "Bank"} mein bachega`, `Left in ${method === "cash" ? "drawer" : "bank"}`), value: rs(have - amountPaise) },
+        ],
+      },
+    },
+  };
+}
+
+/** "Ghar ke liye 2000 nikale": the owner's money, not a cost of the shop. */
+async function draftWithdrawal(intent: Intent, text: string): Promise<Draft> {
+  const lang = intent.language;
+  const amountPaise = saidAmount(intent, text);
+  if (!amountPaise) return { reply: { reply: pick(lang, "Kitne nikale? Rakam boliye, jaise: ghar ke liye 2000 nikale.", "How much did you take? Say the amount, like: took 2000 for home.") } };
+  const method = intent.payment_method === "upi" ? "upi" : "cash";
+  const have = await moneyIn(method);
+  if (amountPaise > have) return { reply: { reply: pick(lang, `${method === "cash" ? "Galle" : "Bank"} mein sirf ${rs(have)} hai.`, `The ${method === "cash" ? "drawer" : "bank"} has only ${rs(have)}.`) } };
+  const from = method === "cash" ? pick(lang, "galle", "the drawer") : pick(lang, "bank", "the bank");
+  return {
+    action: { type: "withdrawal", lang, amountPaise, method },
+    preview: {
+      reply: pick(lang, `Ghar ke liye ${from} se ${rs(amountPaise)} nikale? Yeh munafe mein kharcha nahi ginega, sirf paisa kam hoga. ${SAVE_Q(lang)}`, `Took ${rs(amountPaise)} from ${from} for home? It isn't a shop cost, so profit stays the same; only the cash goes down. ${SAVE_Q(lang)}`),
+      card: {
+        title: pick(lang, "Ghar ke liye", "Taken home"),
+        rows: [
+          { label: pick(lang, "Rakam", "Amount"), value: rs(amountPaise), tone: "amber" },
+          { label: pick(lang, `${method === "cash" ? "Galle" : "Bank"} mein bachega`, `Left in ${method === "cash" ? "drawer" : "bank"}`), value: rs(have - amountPaise) },
+        ],
+      },
+    },
+  };
+}
+
 const CUSTOMER_INTENTS = new Set<IntentName>(["record_sale", "record_credit", "record_payment", "undo_entry"]);
 
 /**
@@ -924,6 +1006,10 @@ async function draftFor(intent: Intent, catalog: Catalog, text: string): Promise
       return draftUndo(intent, catalog, text);
     case "pay_supplier":
       return draftPaySupplier(intent, catalog, text);
+    case "record_expense":
+      return draftExpense(intent, text);
+    case "owner_withdrawal":
+      return draftWithdrawal(intent, text);
     default:
       throw new Error(`Not an entry intent: ${intent.intent}`);
   }
@@ -1098,6 +1184,27 @@ async function execute(tx: Executor, a: Action): Promise<{ resultId: string | nu
         },
       };
     }
+    case "expense": {
+      if (a.obligationId) await payObligation(tx, { obligationId: a.obligationId, amountPaise: a.amountPaise, method: a.method, source: "voice" });
+      else await recordExpense(tx, { category: a.category, amountPaise: a.amountPaise, description: a.title, method: a.method, source: "voice" });
+      return {
+        resultId: null,
+        reply: {
+          reply: pick(lang, `${done}${a.title} ka ${rs(a.amountPaise)} kharcha likh diya.`, `${done}${a.title}: ${rs(a.amountPaise)} saved as an expense.`),
+          card: { title: pick(lang, "Kharcha save hua", "Expense saved"), rows: [{ label: a.title, value: rs(a.amountPaise) }], link: { label: pick(lang, "Munafa dekhiye", "Open profit"), href: "/profit" } },
+        },
+      };
+    }
+    case "withdrawal": {
+      await recordCashEntry(tx, { account: a.method === "upi" ? "bank" : "cash", kind: "owner_withdrawal", amountPaise: -a.amountPaise, note: "Taken home (voice)", source: "voice" });
+      return {
+        resultId: null,
+        reply: {
+          reply: pick(lang, `${done}Ghar ke liye ${rs(a.amountPaise)} likh diya.`, `${done}${rs(a.amountPaise)} taken home, saved.`),
+          card: { title: pick(lang, "Ghar ke liye", "Taken home"), rows: [{ label: pick(lang, "Rakam", "Amount"), value: rs(a.amountPaise) }], link: { label: pick(lang, "Paise ka andaaza", "Cash forecast"), href: "/forecast" } },
+        },
+      };
+    }
     case "supplier_undo": {
       const owed = a.kind === "payment" ? (await removeSupplierPayment(tx, a.id)).owedPaise : (await cancelPurchase(tx, a.id), (await supplierBalance(tx, a.supplierId)).owedPaise);
       return {
@@ -1139,7 +1246,7 @@ export async function savePending(action: Action): Promise<string> {
 
 const EXPIRES_MS = 15 * 60_000;
 
-const INTENT_OF: Record<Action["type"], IntentName> = { sale: "record_sale", credit: "record_credit", payment: "record_payment", stock_in: "add_stock", adjust: "adjust_stock", customer: "add_customer", product: "add_product", product_update: "update_product", product_remove: "remove_product", undo: "undo_entry", supplier_payment: "pay_supplier", supplier_undo: "undo_entry" };
+const INTENT_OF: Record<Action["type"], IntentName> = { sale: "record_sale", credit: "record_credit", payment: "record_payment", stock_in: "add_stock", adjust: "adjust_stock", customer: "add_customer", product: "add_product", product_update: "update_product", product_remove: "remove_product", undo: "undo_entry", supplier_payment: "pay_supplier", supplier_undo: "undo_entry", expense: "record_expense", withdrawal: "owner_withdrawal" };
 
 /** What kind of entry is waiting (for reading a change to it: "tel bhi jodo"), or null if none. */
 export async function pendingIntent(id: string): Promise<IntentName | null> {

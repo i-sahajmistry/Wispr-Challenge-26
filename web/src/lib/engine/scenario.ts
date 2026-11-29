@@ -3,6 +3,7 @@
 
 import { addDays } from "@/lib/time";
 import type { CashInput, CashProjection } from "./cashflow";
+import { weekdayOf } from "./seasonality";
 
 export type Scenario = {
   /** A supplier wants money early: open bills move up to that day, anything beyond is extra. */
@@ -95,3 +96,44 @@ export function withCalls(input: CashInput, calls: Call[], customerIds: string[]
 
 export type Verdict = "ok" | "tight" | "short";
 export const verdictOf = (cash: CashProjection): Verdict => (cash.lowest.paise < 0 ? "short" : cash.lowest.paise < cash.bufferPaise ? "tight" : "ok");
+
+/**
+ * A distributor's offer taken: its price is paid once (after the supplier's credit days), and the
+ * usual restocking from those suppliers shrinks by the goods it covers (`covers`, paise at cost,
+ * by supplier name), first from the next order, then day by day.
+ */
+export function withOffer(input: CashInput, pay: { on: string; title: string; amountPaise: number }, covers: Map<string, number>): CashInput {
+  return {
+    ...input,
+    extraOut: [...(input.extraOut ?? []), { ...pay, kind: "supplier" }],
+    restock: input.restock.map((r) => {
+      let left = covers.get(r.supplier) ?? 0;
+      if (left <= 0) return r;
+      const first = Math.min(left, r.firstOrderPaise);
+      left -= first;
+      // What sells before the next delivery is already paid for by that order; cut from then on.
+      let next = 1;
+      while (next < r.dailyCostPaise.length && !r.visitDays.includes(weekdayOf(addDays(input.today, next)))) next++;
+      const daily = r.dailyCostPaise.map((c, d) => {
+        if (d < next) return c;
+        const cut = Math.min(left, c);
+        left -= cut;
+        return c - cut;
+      });
+      return { ...r, firstOrderPaise: r.firstOrderPaise - first, dailyCostPaise: daily };
+    }),
+  };
+}
+
+/** Units beyond a month's sales lose this share of their cost (slow money, damage), as in the optimizer. */
+export const SLOW_STOCK_COST = 0.25;
+
+/** What the discount saves against what the extra stock costs to hold. */
+export function offerValue(listPaise: number, discountPct: number, usefulPaise: number) {
+  const d = Math.max(0, Math.min(90, discountPct)) / 100;
+  const useful = Math.min(listPaise, usefulPaise);
+  const extra = listPaise - useful;
+  const savedPaise = Math.round(listPaise * d);
+  const holdingPaise = Math.round(extra * (1 - d) * SLOW_STOCK_COST);
+  return { payPaise: Math.round(listPaise * (1 - d)), usefulPaise: useful, extraPaise: extra, savedPaise, holdingPaise, gainPaise: savedPaise - holdingPaise };
+}
