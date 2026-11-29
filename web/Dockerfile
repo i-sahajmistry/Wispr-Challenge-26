@@ -23,8 +23,7 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/package.json ./package.json
 
-# Keep these only if these files/directories exist
-COPY --from=builder /app/public ./public
+# The SQL migrations run when the database first opens.
 COPY --from=builder /app/drizzle ./drizzle
 COPY --from=builder /app/next.config.ts ./next.config.ts
 

@@ -1,118 +1,97 @@
 # Dukaan CFO
 
-**Every shop deserves a CFO.** Dukaan CFO is a voice-first financial decision engine for Indian kirana shops. The owner speaks in Hindi, Hinglish or English, and gets answers to four questions:
+**Every shop deserves a CFO.** A voice-first financial decision engine for Indian kirana shops: the owner asks in Hindi, Hinglish or English, and gets today's real profit, spendable cash, what to buy and what to do next.
 
-- **What did I really earn today?** Profit after the cost of goods, rent, salary and electricity, not just sales.
-- **How much cash can I spend?** Drawer and bank now, and every night for the next 7, 15 or 30 days.
-- **What should I buy with it?** The most profitable basket for a budget that still leaves cash for upcoming bills.
-- **What should I do next?** Today's 3–5 most valuable actions, and a plan when something goes wrong ("Sharma kal ₹8,000 maang raha hai").
+- **Live demo:** https://wispr-challenge-26-web.vercel.app
+- **How it works** (features, engines, architecture, checks): [`docs/OVERVIEW.md`](docs/OVERVIEW.md)
+- **Demo script and numbers:** [`docs/DEMO.md`](docs/DEMO.md)
 
-**Live demo:** https://wispr-challenge-26-web.vercel.app
+This page is only about running it.
 
-## The one rule: the LLM never calculates money
+---
 
-Profit, cash, stock, forecasts and purchase plans come from deterministic, tested TypeScript code. The LLM (Sarvam `sarvam-105b`) only turns what the owner said into a small JSON intent, and every reply is a template filled with the engine's numbers. Entries (sales, udhaar, stock, payments, expenses) are shown as a preview and saved only after the owner says "haan".
+## 1. Run it
 
-## Quick start (no keys needed)
+You need **Node.js 22** (20.9 or newer works) and npm. Or skip Node and [use Docker](#2-or-run-it-with-docker).
 
 ```bash
-cd web
+git clone https://github.com/i-sahajmistry/Wispr-Challenge-26.git
+cd Wispr-Challenge-26/web
 npm install
 npm run dev
 ```
 
-Open http://localhost:3000. The first visit creates a local database (PGlite, in `web/.data/`) and opens **shop setup**: five steps (shop, products from a kirana catalogue, suppliers, opening cash and monthly bills), and you can record your first sale straight after. Prefer to look around first? Tap **Try the demo shop** on that screen for Gupta Store in Lucknow with three months of history (or set `DB_AUTO_SEED=true` to fill an empty database with it automatically). **Shop setup** in the top bar opens a new shop later.
+Open **http://localhost:3000**. The first visit creates a local database (in `web/.data/`, nothing to install) and opens shop setup. To look around a shop with three months of history, tap **Try the demo shop** on that screen.
 
-Without keys the app still works end to end:
-- typed questions and entries are understood by a keyword parser (try "Aaj kya karna chahiye?", "10000 mein kya kharidun?", "Sharma kal 8000 maang raha hai")
-- the browser's speech recognition handles the mic, where the browser supports it
+The app runs **without any keys**: typed questions work, and the mic uses the browser's own speech recognition (Chrome or Edge). For the full voice experience, add a Sarvam key (next section).
 
-### With keys (better voice)
+## 2. Add your Sarvam API key (for voice)
 
-Copy `web/.env.example` to `web/.env.local` and set `SARVAM_API_KEY` (from https://dashboard.sarvam.ai). That turns on Sarvam speech-to-text, the Sarvam LLM for understanding, and Sarvam text-to-speech for replies. A visitor can also paste their own Sarvam key in the app (Voice settings); it's used for their requests only and never stored on the server.
+With a Sarvam key, the mic uses Sarvam speech-to-text (Hindi, English and mixed), questions are understood by the Sarvam LLM, and replies are spoken back with Sarvam text-to-speech.
 
-Optional: `ANTHROPIC_API_KEY` turns on **voice shop setup** (talk through opening a shop). Without it, shop setup uses the five-step form.
+1. **Get a key:** sign up at https://dashboard.sarvam.ai and copy your API key (it starts with `sk_`).
+2. **Put it in a file called `web/.env.local`:**
 
-### Docker
+    ```bash
+    cd web
+    cp .env.example .env.local
+    ```
+
+    Open `web/.env.local` and set the key on this line:
+
+    ```bash
+    SARVAM_API_KEY=sk_your_key_here
+    ```
+
+3. **Restart** the server (`Ctrl+C`, then `npm run dev`).
+
+`web/.env.local` is git-ignored, so the key is never committed.
+
+**No access to the server?** Paste the key in the app instead: open **http://localhost:3000/settings** (Voice settings) → **Sarvam API key** → **Use key**. It is used only for your requests and never stored on the server. This also works on the live demo.
+
+Optional: `ANTHROPIC_API_KEY` in the same file turns on talking through shop setup. Without it, shop setup is a five-step form.
+
+## 3. Or run it with Docker
+
+One command from the repository root, no Node needed:
 
 ```bash
 docker compose up --build
 ```
 
-### Reset the demo data
+Open **http://localhost:3000**. The first build takes about 4 minutes. Port 3000 must be free.
 
-`npm run db:reset` rebuilds the demo shop with three months of history ending today. The demo video, the deck and the live link all show the shop at one fixed moment, Mon 30 Nov 2026 at 11:30 am. To see exactly those numbers:
+For the Sarvam key with Docker, put it in **`web/.env`** (not `.env.local`), then rebuild:
+
+```bash
+cp web/.env.example web/.env
+# edit web/.env and set SARVAM_API_KEY=sk_your_key_here
+docker compose up --build
+```
+
+The database lives in a Docker volume and survives restarts. `docker compose down -v` deletes it.
+
+## 4. See the same numbers as the demo video
+
+The demo shop's history normally ends today, so the numbers change from day to day. The video, the deck and [`docs/DEMO.md`](docs/DEMO.md) all show the shop at **Mon 30 Nov 2026, 11:30 am**. To see exactly those numbers, pin the app's clock by adding this line to `web/.env.local` (or `web/.env` for Docker):
+
+```bash
+DEMO_NOW=2026-11-30T11:30:00+05:30
+```
+
+Then either tap **Try the demo shop**, or stop the server and run:
 
 ```bash
 cd web
 npm run db:reset -- --at 2026-11-30T11:30:00+05:30
 ```
 
-Then pin the app's clock to the same time by setting `DEMO_NOW=2026-11-30T11:30:00+05:30` in `web/.env.local`; without it, "today" moves with the real date. The demo data and the cash simulation use fixed random seeds, so every machine shows the same figures. [`docs/DEMO.md`](docs/DEMO.md) lists them.
+`npm run db:reset` on its own reloads the demo shop with history up to today. Stop the dev server before running it (the local database allows one process at a time).
 
-Stop the dev server first (the local database is single-process). To reset a deployed Postgres (e.g. Neon), run the same command with `DATABASE_URL` set to that database, and set `DEMO_NOW` in the host's environment.
+## 5. Deploying (optional)
 
-## What's inside
+The live demo runs on Vercel with a Neon Postgres database. Set `DATABASE_URL` to the Postgres URL, plus `SARVAM_API_KEY` and `DEMO_NOW` in the project's environment variables. To load the demo shop there, run the reset command above with `DATABASE_URL` set to that database.
 
-| Page | What it answers |
-|---|---|
-| **Home** | Yesterday's profit, cash, udhaar, low stock, and "Aaj kya karein": today's top actions ranked by rupees × urgency |
-| **Profit** (`/profit`) | Day / week / month P&L: sales, cost of goods, gross margin, share of fixed costs, net profit; drawer and bank reconciliation |
-| **Forecast** (`/forecast`) | Cash each night for 7 / 15 / 30 days (expected and pessimistic), bills due, what runs out before the next delivery, money stuck in extra stock, expiry risk |
-| **Purchase plan** (`/plan`) | "I have ₹10,000, what should I buy?": the best basket per supplier with delivery and payment dates, what was left out and why, and the safe budget |
-| **What if…?** (`/simulate`) | A supplier asking early, late udhaar, slow sales, money taken out; **Recover** says whom to call for udhaar and re-plans the purchase, with cash preserved |
-| **Shop setup** (`/setup`) | Opens a new shop by talking (voice setup) or a five-step form: shop, products from a kirana catalogue, suppliers, opening cash, monthly bills. Selling prices are set on the first sale. An empty database always starts here |
-| **Sell** (`/sell`) | Counter billing: cash / UPI / credit / part credit; credit needs the customer's name and mobile |
-| **Inventory** (`/inventory`) | Value, reorder, out of stock, dead and slow stock; add products by category, goods received, stock count, prices |
-| **Customers**, **Expenses**, **My Day**, **Reports** | Udhaar ledgers and repayments; expenses and supplier dues; end-of-day cash close; one page tying sales, costs, cash and attention items together |
-| **हिन्दी** | Every screen and the assistant work in English or Devanagari Hindi; the assistant also replies in the language it hears |
-| **Bolo** (`/assistant`) | The voice copilot for all of the above, plus voice entries |
+## Privacy
 
-### The engines (`web/src/lib/engine/`)
-
-- **Profit** (`profit.ts`, `books.ts`): P&L from bills with item-level cost; fixed monthly costs spread per day; cash and bank derived from entries, never stored.
-- **Demand** (`demand.ts`, `seasonality.ts`): per-product daily forecast with weekday, salary-week and festival effects learned from sales, days with an empty shelf left out, damped trend, and an error band. Gives run-out dates, order quantities in whole packs (to the delivery after next, plus safety stock), overstock and FIFO expiry risk. Backtested on the last two weeks of held-out days: at the demo's starting point, 56% average error against 81% for "same as last week" on 701 product-days, 31% closer (`engine:check` prints the figure for the current data).
-- **Cash** (`cashflow.ts`): day-by-day projection of sales paid now, each customer's own repayment pace, supplier bills on their due dates, rent and salary, expenses, the owner's weekly withdrawal, and future restocking on each supplier's credit terms. A pessimistic line assumes slow sales and half the collections.
-- **Risk** (`montecarlo.ts`, `advice.ts`): a Monte Carlo over the next weeks, with negative-binomial demand per product (capped by what is on the shelf), lognormal repayment delays with a chance of default per customer, a store-wide shock, and base-stock restocking. It gives the chance of running out of cash, cash at risk and a 0–100 survival score, before and after a what-if.
-- **Purchase optimizer** (`optimizer.ts`, `plan.ts`): each pack of each product is valued as the extra expected sales it makes possible × margin (plus goodwill for essentials), minus expiry, slow stock and money cost. An exact multiple-choice knapsack (dynamic programming in ₹10 steps, checked against brute force) picks the best mix. A liquidity loop cuts the budget until cash stays above a 3-day cushion until the order's bills are paid.
-- **Decisions and what-ifs** (`decisions.ts`, `scenario.ts`, `simulate.ts`): the morning briefing, shocks applied to the cash projection, Recover (collection calls counted at half, then a re-planned basket), and distributor offers (discount vs stock that won't sell within a month, with the largest safe part order).
-
-### Voice
-
-Speech → text (Sarvam Saaras, or the browser) → intent JSON (Sarvam LLM, or keywords) → engines → a Hinglish or English reply, spoken back (Sarvam Bulbul). Questions include sales, profit, cash, udhaar, stock, run-out dates, what to order, the purchase plan, today's actions, whom to collect from, and what-ifs. Entries include sales with items, udhaar and repayments, stock received (with credit days), stock corrections, supplier payments, expenses, money taken home, product changes, and undoing the last entry.
-
-## Architecture
-
-Everything is TypeScript in `web/`: Next.js pages, server actions, the database (PGlite or Postgres) and the decision engine (`web/src/lib/engine/`): `demand` (per-product forecast), `cashflow` (night-by-night cash with an 80% band), `optimizer` and `plan` (best basket for a budget), `scenario` and `simulate` (what-ifs and recovery), `decisions` (today's actions), `credit` (each customer's own repayment pace, default risk and credit limit) and `advice` (the briefing, forecast, plan, what-if, collections and credit answers the screens and the assistant use, including the survival score and chance of running out of cash). There is no separate server.
-
-## Checks
-
-```bash
-cd web
-npm run engine:check     # P&L identities, demand backtest, cash identities, optimizer vs brute force, what-ifs, briefing
-npm run assistant:check  # name matching, keyword parser, entry repairs, new CFO questions
-npm run onboarding:check # opening a shop: stock, cash, bills, suppliers, validation, replacing a shop
-npm run sales:check     # cash vs credit at the counter, first-sale pricing
-npm run setupagent:check && npm run assistantdrafts:check   # voice setup and assistant entry drafts
-npm run i18n:check      # every screen string has Devanagari Hindi
-npm run week:check      # a new shop with 7 days of sales: books, best sellers, forecast, shortfalls, dead stock, plan
-npm run db:check         # stock and balances reconcile after the seed (stop the dev server first)
-npx tsc --noEmit && npm run lint
-```
-
-## Privacy and safety
-
-- No audio is stored; speech is turned into text and discarded.
-- The app never asks for Aadhaar, OTPs, passwords or bank details.
-- Nothing is written without a confirmation, and each confirmed entry runs exactly once.
-- Keys live only in `web/.env.local` (git-ignored); the repo runs without any.
-
-## Stack
-
-Next.js 16 (App Router) and TypeScript, Tailwind, Drizzle ORM over PGlite locally or Neon Postgres when deployed, zod, Sarvam AI for speech and language. Deployed on Vercel.
-
-## Docs
-
-- [`docs/PLAN.md`](docs/PLAN.md): the implementation plan, scope and build log
-- [`docs/INVESTOR_BRIEF.md`](docs/INVESTOR_BRIEF.md): what it is, how it works, what is advanced, how it differs, a five-minute investor demo
-- [`docs/DEMO.md`](docs/DEMO.md): the 3-minute demo script, with the numbers the demo shop shows at its fixed starting point
+No audio is stored. The app never asks for Aadhaar, OTPs, passwords or bank details, and nothing is saved until the owner confirms it.

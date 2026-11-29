@@ -98,9 +98,11 @@ async function openPglite(): Promise<Handle> {
  */
 function takeLock(dir: string): () => void {
   const lockFile = path.join(dir, "..", "pglite.lock");
+  const mine = `${process.pid} ${startTime(process.pid) ?? ""}`.trim();
   try {
-    const pid = Number(fs.readFileSync(lockFile, "utf8"));
-    if (pid && pid !== process.pid && isAlive(pid)) {
+    const [pidText, started] = fs.readFileSync(lockFile, "utf8").trim().split(" ");
+    const pid = Number(pidText);
+    if (pid && pid !== process.pid && isAlive(pid) && (!started || startTime(pid) === started)) {
       throw new Error(
         `The local database is in use by another process (pid ${pid}), probably the dev server. ` +
           "Stop it first, or use the app's Reset demo data button.",
@@ -109,14 +111,28 @@ function takeLock(dir: string): () => void {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  fs.writeFileSync(lockFile, String(process.pid));
+  fs.writeFileSync(lockFile, mine);
   const release = () => {
     try {
-      if (fs.readFileSync(lockFile, "utf8") === String(process.pid)) fs.unlinkSync(lockFile);
+      if (fs.readFileSync(lockFile, "utf8") === mine) fs.unlinkSync(lockFile);
     } catch {}
   };
   process.once("exit", release);
   return release;
+}
+
+/**
+ * When a process started, on Linux (field 22 of /proc/<pid>/stat), else null. Containers
+ * hand out the same small pids on every start, so after an unclean stop the lock's pid can
+ * belong to a different live process; a different start time shows the lock is stale.
+ */
+function startTime(pid: number): string | null {
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function isAlive(pid: number): boolean {
