@@ -45,12 +45,12 @@ for (const [spoken, kind, expected] of names) {
 }
 
 // Whole sentences through the keyword parser.
-const sentences: [string, IntentName, Partial<{ products: string[]; customer: string | null; period: string | null }>][] = [
+const sentences: [string, IntentName, Partial<{ products: string[]; customer: string | null; period: string | null; amount_rupees: number | null; supplier: string | null }>][] = [
   ["Aaj kitni sale hui?", "sales_summary", { period: "today" }],
   ["kal ki sale batao", "sales_summary", { period: "yesterday" }],
   ["How much did we sell this month?", "sales_summary", { period: "this_month" }],
   ["Is hafte pichhle hafte se zyada hua?", "compare_periods", { period: "this_week" }],
-  ["Pichhle mahine ki kamai kitni thi?", "sales_summary", { period: "last_month" }],
+  ["Pichhle mahine ki kamai kitni thi?", "profit_summary", { period: "last_month" }],
   ["This month vs last month", "compare_periods", { period: "this_month" }],
   ["Maggi kitni bachi hai?", "check_stock", { products: ["Maggi Masala Noodles 70g"] }],
   ["चीनी कितनी बची है", "check_stock", { products: ["Cheeni (loose)"] }],
@@ -61,6 +61,21 @@ const sentences: [string, IntentName, Partial<{ products: string[]; customer: st
   ["2 kilo chawal aur ek Maggi becha", "record_sale", {}],
   ["Is mahine kitni sale hogi?", "forecast_revenue", {}],
   ["Kya mangwana hai?", "restock_suggestions", {}],
+  ["Sharma ko kya order karun?", "restock_suggestions", { supplier: "Sharma Traders" }],
+  ["Cheeni kab khatam hogi?", "stock_runout", { products: ["Cheeni (loose)"] }],
+  ["Kal kitna kamaya?", "profit_summary", { period: "yesterday" }],
+  ["Aaj ka munafa kitna hai?", "profit_summary", { period: "today" }],
+  ["What was the profit this week?", "profit_summary", { period: "this_week" }],
+  ["Galle mein kitna paisa hai?", "cash_position", {}],
+  ["Bank mein kitna hai?", "cash_position", {}],
+  ["How much cash do I have?", "cash_position", {}],
+  ["Agle hafte paisa kam padega?", "cash_forecast", {}],
+  ["Rent ke time paisa hoga?", "cash_forecast", {}],
+  ["10000 mein kya kharidun?", "purchase_plan", { amount_rupees: 10000 }],
+  ["₹5,000 ka budget hai, kya lun?", "purchase_plan", { amount_rupees: 5000 }],
+  ["Kitne ka maal le sakta hoon?", "purchase_plan", { amount_rupees: null }],
+  ["Kal kitna kharch kar sakta hoon?", "purchase_plan", { amount_rupees: null }],
+  ["Mohan ka kitna paisa baaki hai?", "check_balance", {}],
   ["Namaste", "greeting", {}],
 ];
 for (const [text, intent, fields] of sentences) {
