@@ -1,5 +1,6 @@
 // Checks the money engine's arithmetic without a database. Run: npm run engine:check
 import { projectCash, type CashInput } from "../src/lib/engine/cashflow";
+import { phi, phiInv, rng, simulate, type Owed, type SimProduct } from "../src/lib/engine/montecarlo";
 import { backtest, deliveries, forecastProduct, type ProductHistory } from "../src/lib/engine/demand";
 import { briefing } from "../src/lib/engine/decisions";
 import { bestBasket, expectedSales, idealBasket, productOptions, type ProductOptions } from "../src/lib/engine/optimizer";
@@ -188,6 +189,38 @@ const acts = briefing({
 const kinds = acts.map((a) => a.kind);
 check(acts.length <= 5 && acts.every((a, i) => i === 0 || a.score <= acts[i - 1].score), "at most 5 actions, biggest first");
 check(["collect", "pay", "restock", "overstock"].every((k) => kinds.includes(k as (typeof kinds)[number])) && kinds.includes("crunch") === (cash.crunch !== null), "briefing covers udhaar, bills, restock, overstock and a coming crunch", kinds.join(","));
+
+// Monte Carlo: the random draws behave, and the simulation answers the way cash does
+{
+  const R = rng(11);
+  const draw = (f: () => number, n = 20_000) => { const xs = Array.from({ length: n }, f); const m = xs.reduce((a, b) => a + b, 0) / n; return { m, v: xs.reduce((a, b) => a + (b - m) ** 2, 0) / n }; };
+  const pois = draw(() => R.poisson(4)), nb = draw(() => R.negbin(4, 3)), big = draw(() => R.poisson(80));
+  check(Math.abs(pois.m - 4) < 0.1 && Math.abs(pois.v - 4) < 0.3, "Poisson(4): mean and variance both about 4", `${pois.m.toFixed(2)} / ${pois.v.toFixed(2)}`);
+  check(Math.abs(nb.m - 4) < 0.15 && Math.abs(nb.v - (4 + 16 / 3)) < 0.8, "negative binomial(mean 4, k 3): variance = mean + mean²/k ≈ 9.3 (busier and quieter days than Poisson)", `${nb.m.toFixed(2)} / ${nb.v.toFixed(2)}`);
+  check(Math.abs(big.m - 80) < 0.5 && Math.abs(big.v - 80) < 4, "Poisson(80) (large rates): mean and variance about 80", `${big.m.toFixed(1)} / ${big.v.toFixed(1)}`);
+  check([-2, -0.5, 0, 1.3, 2.5].every((z) => Math.abs(phiInv(phi(z)) - z) < 0.01), "normal CDF and its inverse agree");
+
+  const sold = (id: string, stock: number): SimProduct => ({ id, mu: new Array(30).fill(10), variance: 25, stock, costPaise: 4000, pricePaise: 5000, leadDays: 1, creditDays: 0 });
+  const owed: Owed[] = [{ amountPaise: 400_000, age: 5, mu: Math.log(12), sd: 0.5, pd: 0.05 }];
+  const flat = { ...cashIn, horizon: 30, salesPerDayPaise: 50_000, startPaise: 3_000_000, bills: [], obligations: [], owner: null, expensesPerDayPaise: 20_000, restock: [] as CashInput["restock"] };
+  const opts = { newCredit: { mu: Math.log(12), sd: 0.5, pd: 0.03 }, paths: 400 };
+  const a = simulate(flat, [sold("p", 100)], [], owed, opts);
+  const b = simulate(flat, [sold("p", 100)], [], owed, opts);
+  check(JSON.stringify(a) === JSON.stringify(b), "same seed, same answer (plans are compared on the same random days)");
+  check(a.days.length === 30 && a.days.every((d) => d.p10 <= d.p50 && d.p50 <= d.p90 && d.pShort >= 0 && d.pShort <= 1), "30 nights, each with p10 ≤ median ≤ p90 and a chance in [0,1]");
+  const drawn = simulate({ ...flat, extraOut: [{ on: today, title: "Withdrawal", amountPaise: 2_900_000, kind: "owner" }] }, [sold("p", 100)], [], owed, opts);
+  check(drawn.pCashout > a.pCashout && drawn.days[0].p50 < a.days[0].p50, "taking money out raises the chance of running dry", `${a.pCashout} → ${drawn.pCashout}`);
+  const empty = simulate(flat, [sold("p", 0)], [], [], { ...opts, restock: false });
+  const full = simulate(flat, [sold("p", 400)], [], [], { ...opts, restock: false });
+  check(empty.profitPaise === 0 && full.profitPaise > 0 && empty.lostProfitPaise > full.lostProfitPaise, "an empty shelf sells nothing and loses the profit; stock sells and earns", `${empty.profitPaise} vs ${full.profitPaise}`);
+  const slow = simulate(flat, [sold("p", 100)], [], owed.map((o) => ({ ...o, delay: 20 })), opts);
+  check(slow.days[10].p50 <= a.days[10].p50, "udhaar that arrives 20 days late leaves less cash mid-month");
+  const defaults = simulate(flat, [sold("p", 100)], [], owed.map((o) => ({ ...o, pd: 0.9 })), opts);
+  check(defaults.days[29].p50 < a.days[29].p50, "customers who rarely repay leave less cash at the end");
+  const bought = simulate(flat, [sold("p", 10)], [{ id: "p", day: 1, qty: 300 }], [], { ...opts, restock: false });
+  const notBought = simulate(flat, [sold("p", 10)], [], [], { ...opts, restock: false });
+  check(bought.profitPaise > notBought.profitPaise && bought.lostProfitPaise < notBought.lostProfitPaise, "buying stock that arrives tomorrow turns lost sales into profit");
+}
 
 // A shop younger than three weeks: no seasonality to learn, no holdout to score, nothing divides by zero
 const young = learnSeasonality(dayList("2026-11-22", 7), [10, 12, 9, 11, 14, 13, 15].map((x) => x * 1000));

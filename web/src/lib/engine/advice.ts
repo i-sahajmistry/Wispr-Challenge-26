@@ -2,18 +2,21 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { getLocale } from "@/lib/i18n/server";
-import { projectCash, type CashProjection } from "./cashflow";
-import { creditLimits, loadCreditBook, receivablesOf } from "./credit";
+import { projectCash, type CashInput, type CashProjection } from "./cashflow";
+import { creditLimits, customerParams, loadCreditBook, receivablesOf } from "./credit";
 import { briefing as buildActions } from "./decisions";
+import { deliveries } from "./demand";
 import { cashInputFor, demandFor, loadShop, type Shop } from "./forecast";
+import { phi, simulate, type Arrival, type Owed, type Sim, type SimProduct } from "./montecarlo";
 import { basketBySupplier, droppedFrom, type Basket } from "./optimizer";
 import { planner } from "./plan";
+import { applyScenario } from "./scenario";
 import { getOfferCheck, getSimulation } from "./simulate";
 
 // The shop's decisions as the screens and the voice assistant ask for them: briefing, forecast, buying plan,
 // what-ifs, udhaar collections and credit limits. All computed here, in TypeScript, from the books: the engine
 // modules (demand, cashflow, optimizer, plan, scenario, credit) do the work and this file shapes the answers
-// (rupees, selling units) and adds the risk summary: chance cash runs out, cash at risk, a survival score.
+// (rupees, selling units). Risk comes from the Monte Carlo (montecarlo.ts): chance cash runs out, cash at risk, a survival score.
 
 /** Fewer trading days than this and a forecast would be a guess dressed as advice. */
 const MIN_TRADING_DAYS = 7;
@@ -75,68 +78,77 @@ export type Scenario =
 
 const rupees = (paise: number) => paise / 100;
 const r2 = (x: number) => Math.round(x * 100) / 100;
-const Z80 = 1.2816;
+const dayOffset = (from: string, to: string) => Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000));
 
-/** Standard normal CDF (Abramowitz–Stegun). */
-function phi(z: number) {
-  const t = 1 / (1 + (0.3275911 * Math.abs(z)) / Math.SQRT2);
-  const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-(z * z) / 2);
-  return z >= 0 ? 0.5 * (1 + y) : 0.5 * (1 - y);
+/** One look at the shop: the books, the 30-day demand, the best basket the cash allows, and the simulated cash with it. */
+async function look(now = new Date()) {
+  await requireHistory();
+  const [shop, book] = await Promise.all([loadShop(now), loadCreditBook(now)]);
+  const p = planner(shop);
+  const forecasts = p.demand.products;
+  const byId = new Map(shop.history.map((h) => [h.id, h]));
+
+  // What the Monte Carlo needs: each product's daily demand and dispersion, and how every customer pays.
+  const products: SimProduct[] = forecasts.map((f) => {
+    const h = byId.get(f.id)!;
+    return { id: f.id, mu: f.daily, variance: f.sigma ** 2, stock: Math.max(0, f.stock), costPaise: f.costPaise, pricePaise: f.pricePaise, leadDays: deliveries(shop.today, h.supplier?.visitDays)[0], creditDays: h.supplier?.creditDays ?? 0 };
+  });
+  const credit = customerParams(book);
+  const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+  const newCredit = { mu: credit.byCustomer.length ? avg(credit.byCustomer.map((c) => c.mu)) : Math.log(12), sd: credit.sd, pd: credit.byCustomer.length ? avg(credit.byCustomer.map((c) => c.pd)) : 0.02 };
+  const owedFor = (input: CashInput): Owed[] => {
+    const hold = new Map(input.customers.map((c) => [c.name, c.holdDays ?? 0]));
+    return book.customers.flatMap((c, i) => c.open.map((o) => ({ amountPaise: o.amount, age: Math.max(1, dayOffset(o.issued, book.today)), mu: credit.byCustomer[i].mu, sd: credit.sd, pd: credit.byCustomer[i].pd, delay: hold.get(c.name) ?? 0 })));
+  };
+  const arrivalsOf = (b: Basket): Arrival[] => b.lines.map((l) => ({ id: l.id, day: dayOffset(shop.today, l.deliveryOn), qty: l.qty }));
+  const baseSales = shop.salesPerDayPaise;
+  /** Plays `input` (a cash input, maybe with a what-if applied) with `arrivals` bought, many times over. */
+  const run = (input: CashInput, arrivals: Arrival[], o: { paths?: number; extra?: Arrival[] } = {}) =>
+    simulate(input, products, [...arrivals, ...(o.extra ?? [])], owedFor(input), { paths: o.paths, newCredit: { ...newCredit, delay: Math.max(0, ...input.customers.map((c) => c.holdDays ?? 0)) }, demandScale: baseSales > 0 ? input.salesPerDayPaise / baseSales : 1 });
+
+  const cashWith = (b: Basket): CashProjection => projectCash(p.inputWith(b));
+  const safe = p.safeBudget(cashWith);
+  const { basket } = p.fit(safe, cashWith, safe);
+  const baseInput = cashInputFor(shop, p.demand, 30, basketBySupplier(basket));
+  const sim = run(baseInput, arrivalsOf(basket));
+  const cash30 = projectCash(baseInput);
+
+  const lines = (b: Basket) => b.lines.map((l) => {
+    const f = forecasts.find((x) => x.id === l.id)!;
+    return lineOf(l, byId.get(l.id), f.perDay, f.sigma, f.stock, forecasts.indexOf(f));
+  });
+  const metrics = (s: Sim): Metrics => ({
+    profit: rupees(s.profitPaise),
+    p_cashout: s.pCashout,
+    cash_at_risk: rupees(s.cashAtRiskPaise),
+    p10_cash: rupees(s.worstPaise),
+    dead_stock: rupees(forecasts.reduce((t, f) => t + (f.excess?.lockedPaise ?? 0), 0)),
+    lost_sales: rupees(s.lostProfitPaise),
+    p_stockout: s.pStockoutTop5,
+    inventory: rupees(shop.history.reduce((t, h) => t + Math.max(0, h.stock) * h.costPaise, 0)),
+  });
+
+  // The most that can leave the till today with the chance of running dry staying under 5%, in ₹500 steps.
+  const ids = shop.customers.map((c) => c.id);
+  const drawOk = (steps: number) => run(applyScenario(baseInput, { withdrawalPaise: steps * 50_000 }, ids), arrivalsOf(basket), { paths: 150 }).pCashout <= 0.05;
+  let lo = 0, hi = Math.floor(Math.max(0, cash30.startPaise) / 50_000);
+  if (sim.pCashout <= 0.05) while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (drawOk(mid)) lo = mid; else hi = mid - 1; }
+  const m = metrics(sim);
+  const score: Score = {
+    score: Math.round(100 * (1 - Math.min(1, m.p_cashout + 0.3 * m.p_stockout))),
+    p_cashout: r2(m.p_cashout),
+    p_stockout_top5: r2(m.p_stockout),
+    safe_withdrawal: lo * 500,
+    cash_at_risk: Math.round(m.cash_at_risk),
+  };
+  return { now, shop, p, safe, basket, baseInput, cash30, sim, forecasts, products, lines, metrics, run, arrivalsOf, score };
 }
-
-type Night = { closingPaise: number; lowClosingPaise: number };
-/** Chance the drawer + bank is below zero on a night: the projection's pessimistic line is its 80% bound. */
-const pShort = (d: Night) => phi(-d.closingPaise / Math.max(1, (d.closingPaise - d.lowClosingPaise) / Z80));
-/** Chance of running dry at least once, and the worst-case gap (rupees). */
-const cashRisk = (days: Night[]) => ({
-  p_cashout: Math.min(1, Math.max(0, ...days.map(pShort))),
-  cash_at_risk: rupees(Math.max(0, -Math.min(...days.map((d) => d.lowClosingPaise)))),
-  p10_cash: rupees(Math.min(...days.map((d) => d.lowClosingPaise))),
-});
 
 const lineOf = (l: Basket["lines"][number], f: Shop["history"][number] | undefined, perDay: number, sigma: number, stock: number, sku: number): Line => {
   const cover = perDay > 0 ? (stock + l.qty) / perDay : 99;
   const z = sigma > 0 ? (stock + l.qty - 7 * perDay) / (sigma * Math.sqrt(7)) : 9;
   return { sku, id: l.id, name: l.name, qty: l.qty, cost: rupees(l.costPaise), cover_days: r2(cover), p_stockout: r2(1 - phi(z)), pack: l.packSize, unit: f?.unit ?? l.unit };
 };
-
-/** One look at the shop: the books, the 30-day demand, the best basket the cash allows, and the cash with it. */
-async function look(now = new Date()) {
-  await requireHistory();
-  const shop = await loadShop(now);
-  const p = planner(shop);
-  const cashWith = (b: Basket): CashProjection => projectCash(p.inputWith(b));
-  const safe = p.safeBudget(cashWith);
-  const { basket } = p.fit(safe, cashWith, safe);
-  const cash30 = projectCash(cashInputFor(shop, p.demand, 30, basketBySupplier(basket)));
-  const byId = new Map(shop.history.map((h) => [h.id, h]));
-  const forecasts = p.demand.products;
-  const lines = (b: Basket) => b.lines.map((l) => {
-    const f = forecasts.find((x) => x.id === l.id)!;
-    return lineOf(l, byId.get(l.id), f.perDay, f.sigma, f.stock, forecasts.indexOf(f));
-  });
-  const metrics = (days: Night[], b: Basket): Metrics => {
-    const top5 = [...forecasts].sort((a, c) => c.week.expected * c.pricePaise - a.week.expected * a.pricePaise).slice(0, 5);
-    return {
-      profit: rupees(b.profitPaise),
-      ...cashRisk(days),
-      dead_stock: rupees(forecasts.reduce((s, f) => s + (f.excess?.lockedPaise ?? 0), 0)),
-      lost_sales: rupees(forecasts.reduce((s, f) => s + f.shortfall.profitPaise, 0)),
-      p_stockout: top5.length ? top5.filter((f) => f.status === "out").length / top5.length : 0,
-      inventory: rupees(shop.history.reduce((s, h) => s + Math.max(0, h.stock) * h.costPaise, 0)),
-    };
-  };
-  const m = metrics(cash30.days, basket);
-  const score: Score = {
-    score: Math.round(100 * (1 - Math.min(1, m.p_cashout + 0.3 * m.p_stockout))),
-    p_cashout: r2(m.p_cashout),
-    p_stockout_top5: r2(m.p_stockout),
-    // What can leave the till and still keep the cushion on the pessimistic line, in ₹500 steps.
-    safe_withdrawal: Math.floor(rupees(Math.max(0, cash30.lowestPessimistic.paise - cash30.bufferPaise)) / 500) * 500,
-    cash_at_risk: Math.round(m.cash_at_risk),
-  };
-  return { now, shop, p, safe, basket, cash30, forecasts, lines, metrics, score };
-}
 
 /** Suppliers in alphabetical order, as the what-if screens number them. */
 export async function getSupplierOptions() {
@@ -145,6 +157,7 @@ export async function getSupplierOptions() {
   return rows.map((s, i) => ({ index: i, id: s.id, name: s.name }));
 }
 
+const band = (s: Sim) => ({ p10: s.days.map((d) => Math.round(rupees(d.p10))), p50: s.days.map((d) => Math.round(rupees(d.p50))), p90: s.days.map((d) => Math.round(rupees(d.p90))) });
 
 const PRIORITY: Record<string, Action["priority"]> = { crunch: "high", pay: "high", collect: "medium", restock: "medium", overstock: "opportunity", expiry: "opportunity" };
 
@@ -154,8 +167,7 @@ export async function getBriefing(language?: "en" | "hi"): Promise<Briefing> {
   const demand15 = demandFor(x.shop, 15);
   const cash15 = projectCash(cashInputFor(x.shop, demand15, 15));
   const actions = buildActions({ today: x.shop.today, demand: demand15, cash: cash15, customers: x.shop.customers, bills: x.shop.payables.bills.map((b) => ({ supplier: b.supplier, dueOn: b.dueOn, owedPaise: b.owedPaise })) });
-  const book = await loadCreditBook(x.now);
-  const owed = receivablesOf(book);
+  const owed = receivablesOf(await loadCreditBook(x.now));
   return {
     score: x.score,
     actions: actions.map((a) => ({ priority: a.kind === "collect" && x.score.p_cashout > 0.1 ? "high" : PRIORITY[a.kind], kind: a.kind, impact: Math.round(rupees(a.amountPaise)), title: lang === "hi" ? a.hi : a.title, detail: a.why })),
@@ -170,16 +182,13 @@ export async function getBriefing(language?: "en" | "hi"): Promise<Briefing> {
 
 export async function getForecast(): Promise<Forecast> {
   const x = await look();
-  const days = x.cash30.days;
   return {
     cash: {
       now: Math.round(rupees(x.cash30.startPaise)),
-      p10: days.map((d) => Math.round(rupees(d.lowClosingPaise))),
-      p50: days.map((d) => Math.round(rupees(d.closingPaise))),
-      p90: days.map((d) => Math.round(rupees(2 * d.closingPaise - d.lowClosingPaise))),
-      p_short: days.map((d) => r2(pShort(d))),
-      dates: days.map((d) => d.day),
-      crunch_day: x.cash30.crunch ? days.findIndex((d) => d.day === x.cash30.crunch!.day) : null,
+      ...band(x.sim),
+      p_short: x.sim.days.map((d) => r2(d.pShort)),
+      dates: x.sim.days.map((d) => d.day),
+      crunch_day: x.cash30.crunch ? x.sim.days.findIndex((d) => d.day === x.cash30.crunch!.day) : null,
     },
     stock: x.forecasts
       .map((f) => ({ id: f.id, name: f.name, on_hand: f.stock, demand_7d: f.week.expected, p10_7d: f.week.low, p90_7d: f.week.high, days_left: f.coverDays ?? 999, stockout_on: f.runsOutOn, buy: f.order.qty }))
@@ -195,7 +204,7 @@ export async function getPlan(budget?: number): Promise<Plan> {
   const fit = x.p.fit(ask, cashWith, x.safe);
   const groups = x.p.bySupplier(fit.basket);
   const payNow = groups.filter((g) => g.creditDays === 0).reduce((s, g) => s + g.costPaise, 0);
-  const days = projectCash(cashInputFor(x.shop, x.p.demand, 30, basketBySupplier(fit.basket))).days;
+  const sim = x.run(cashInputFor(x.shop, x.p.demand, 30, basketBySupplier(fit.basket)), x.arrivalsOf(fit.basket));
   return {
     budget: rupees(ask),
     default_budget: rupees(x.safe),
@@ -207,29 +216,42 @@ export async function getPlan(budget?: number): Promise<Plan> {
     items: x.lines(fit.basket),
     dropped: droppedFrom(fit.basket, x.p.ideal, x.p.options).map((d) => ({ id: d.id, name: d.name, ideal_qty: x.p.ideal.lines.find((l) => l.id === d.id)?.qty ?? 0, got_qty: fit.basket.lines.find((l) => l.id === d.id)?.qty ?? 0, cost: rupees(d.costPaise), reason: d.reason })),
     ideal: { spend: rupees(x.p.ideal.costPaise), expected_profit: rupees(x.p.ideal.profitPaise) },
-    metrics: x.metrics(days, fit.basket),
-    cash_path: { p10: days.map((d) => Math.round(rupees(d.lowClosingPaise))), p50: days.map((d) => Math.round(rupees(d.closingPaise))), p90: days.map((d) => Math.round(rupees(2 * d.closingPaise - d.lowClosingPaise))) },
+    metrics: x.metrics(sim),
+    cash_path: band(sim),
   };
 }
 
 export async function runWhatIf(action: Scenario): Promise<WhatIf> {
   const x = await look();
-  const base = x.metrics(x.cash30.days, x.basket);
-  const at = (days: Night[], profit = base.profit): Metrics => ({ ...base, profit, ...cashRisk(days) });
+  const base = x.metrics(x.sim);
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   const inrText = (v: number) => `₹${Math.round(v).toLocaleString("en-IN")}`;
 
   if (action.type === "scheme") {
     const sup = (await getSupplierOptions())[action.sup];
     const o = await getOfferCheck(sup?.name ?? null, Math.round((action.spend * 100) / (1 - action.disc)), Math.round(action.disc * 100));
-    const before = { ...base, ...cashRisk(o.before.days) }, after = { ...base, ...cashRisk(o.after.days), profit: base.profit + rupees(o.full.gainPaise) };
-    const verdict = o.verdict === "take" ? "go" : "no-go";
-    const alt = o.verdict === "part" ? { label: `Negotiate: take ${inrText(rupees(o.part.listPaise))} of the offer at the same ${Math.round(action.disc * 100)}% off`, items: [] as Line[], metrics: { ...base, ...cashRisk(o.part.days), profit: base.profit + rupees(o.part.gainPaise) } } : null;
+    // The offer replaces that supplier's usual order: its goods arrive tomorrow, in proportion to what would sell in a month.
+    const mine = x.forecasts.filter((f) => f.supplierId && (!o.runs.supplierId || f.supplierId === o.runs.supplierId));
+    const need = new Map(mine.map((f) => [f.id, Math.max(0, f.daily.reduce((a, b) => a + b, 0) - Math.max(0, f.stock))]));
+    const needPaise = mine.reduce((t, f) => t + need.get(f.id)! * f.costPaise, 0);
+    const offerRun = (input: CashInput, list: number) => {
+      const share = needPaise > 0 ? Math.min(1, o.runs.usefulOf(list) / needPaise) : 0;
+      const rest = x.arrivalsOf(x.basket).filter((a) => !mine.some((f) => f.id === a.id));
+      return x.run(input, rest, { extra: mine.map((f) => ({ id: f.id, day: 1, qty: Math.round(need.get(f.id)! * share) })) });
+    };
+    const full = x.metrics(offerRun(o.runs.full, Math.round((action.spend * 100) / (1 - action.disc))));
+    // Worth it on the numbers AND safe for cash: the simulation must not add more than 5 points of cash-out risk.
+    const verdict = o.verdict === "take" && full.p_cashout <= base.p_cashout + 0.05 ? "go" : "no-go";
+    const alt = o.part.listPaise >= 100_000
+      ? { label: `Negotiate: take ${inrText(rupees(o.part.listPaise))} of the offer at the same ${Math.round(action.disc * 100)}% off`, items: [] as Line[], metrics: { ...x.metrics(offerRun(o.runs.part, o.part.listPaise)) } }
+      : null;
+    const after = { ...full, profit: base.profit + rupees(o.full.gainPaise) };
+    if (alt) alt.metrics = { ...alt.metrics, profit: base.profit + rupees(o.part.gainPaise) };
     return {
-      verdict, before, after, alternative: alt, recommend: verdict === "no-go" ? alt?.label : undefined,
+      verdict, before: base, after, alternative: alt, recommend: verdict === "no-go" ? alt?.label : undefined,
       notes: [
         `${inrText(rupees(o.full.extraPaise))} of this basket is more than a month's sales: expected to sit unsold (holding cost ${inrText(rupees(o.full.holdingPaise))}).`,
-        `Saves ${inrText(rupees(o.full.savedPaise))}; cash-out risk goes ${pct(before.p_cashout)} -> ${pct(after.p_cashout)}; worst-case gap ${inrText(after.cash_at_risk)}.`,
+        `Saves ${inrText(rupees(o.full.savedPaise))}; cash-out risk goes ${pct(base.p_cashout)} -> ${pct(after.p_cashout)}; worst-case gap ${inrText(after.cash_at_risk)}.`,
       ],
     };
   }
@@ -237,31 +259,33 @@ export async function runWhatIf(action: Scenario): Promise<WhatIf> {
   if (action.type === "clear") {
     const f = x.forecasts.find((p) => p.id === action.sku || p.name.toLowerCase() === action.sku.toLowerCase());
     if (!f) throw new Error("Product not found.");
-    // A markdown lifts demand with price elasticity 0.5; units are capped by what is on the shelf.
-    const month = f.perDay * 30, lifted = month * (1 - action.discount) ** -0.5;
-    const units = (d: number) => Math.min(Math.max(0, f.stock), d);
-    const profit = (u: number, price: number) => rupees(u * (price - f.costPaise));
-    const now = profit(units(month), f.pricePaise), after = profit(units(lifted), f.pricePaise * (1 - action.discount));
-    const freed = rupees((units(lifted) - units(month)) * f.pricePaise * (1 - action.discount));
+    // A markdown lifts demand with price elasticity 0.5; sales are capped by what is on the shelf. Re-simulate with that product re-priced.
+    const lift = (1 - action.discount) ** -0.5;
+    const sim = simulate(x.baseInput, x.products.map((p) => (p.id === f.id ? { ...p, mu: p.mu.map((m) => m * lift), variance: p.variance * lift ** 2, pricePaise: p.pricePaise * (1 - action.discount) } : p)), x.arrivalsOf(x.basket), [], { newCredit: { mu: Math.log(12), sd: 0.5, pd: 0.02 } });
+    const baseline = simulate(x.baseInput, x.products, x.arrivalsOf(x.basket), [], { newCredit: { mu: Math.log(12), sd: 0.5, pd: 0.02 } });
+    const units = (mu: number) => Math.min(Math.max(0, f.stock), mu * 30);
+    const freed = rupees((units(f.perDay * lift) * f.pricePaise * (1 - action.discount)) - units(f.perDay) * f.pricePaise);
+    const after = { ...x.metrics(sim), dead_stock: Math.max(0, base.dead_stock - rupees(Math.max(0, units(f.perDay * lift) - units(f.perDay)) * f.costPaise)) };
     return {
-      verdict: after > now || f.excess ? "go" : "no-go",
-      before: { ...base }, after: { ...base, profit: base.profit - now + after, dead_stock: Math.max(0, base.dead_stock - rupees(Math.max(0, units(lifted) - units(month)) * f.costPaise)) },
-      notes: [`${Math.round(action.discount * 100)}% off ${f.name}: about ${Math.round(units(lifted))} units in a month instead of ${Math.round(units(month))}, bringing in ${inrText(freed)} more cash.`],
+      verdict: sim.profitPaise >= baseline.profitPaise || f.excess ? "go" : "no-go",
+      before: base, after: { ...after, profit: base.profit + rupees(sim.profitPaise - baseline.profitPaise) },
+      notes: [`${Math.round(action.discount * 100)}% off ${f.name}: about ${Math.round(units(f.perDay * lift))} units in a month instead of ${Math.round(units(f.perDay))}, ${freed >= 0 ? "bringing in" : "costing"} ${inrText(Math.abs(freed))} ${freed >= 0 ? "more cash" : "of cash"}.`],
       alternative: null,
     };
   }
 
   const scenario = action.type === "withdraw" ? { withdrawalPaise: Math.round(action.amount * 100) } : { supplier: { name: "Supplier", amountPaise: Math.round(action.amount * 100), inDays: action.day }, late: { days: action.delay_days } };
   const sim = await getSimulation(null, scenario, action.type === "supplier_demand");
-  const before = { ...base, ...cashRisk(sim.before.days) }, after = at(sim.after.days);
+  const arrivals = x.arrivalsOf(sim.runs.planned);
+  const before = x.metrics(x.run(sim.runs.beforeInput, arrivals)), after = x.metrics(x.run(sim.runs.afterInput, arrivals));
   const notes = action.type === "supplier_demand"
     ? [`${inrText(action.amount)} due in ${action.day} day(s); collections slip by ${action.delay_days} days.`, `Cash-out risk goes ${pct(before.p_cashout)} -> ${pct(after.p_cashout)}; worst-case gap ${inrText(after.cash_at_risk)}.`]
     : [`Taking out ${inrText(action.amount)}: cash-out risk goes ${pct(before.p_cashout)} -> ${pct(after.p_cashout)}.`];
   const rec = sim.recovery;
-  const alt = rec
-    ? { label: `Recovery plan: call ${rec.calls.slice(0, 3).map((c) => c.name).join(", ") || "customers who owe you"} for ${inrText(rupees(rec.expectPaise))} and ${rec.delayed.length ? `defer ${rec.delayed.slice(0, 4).map((d) => d.name).join(", ")}` : "keep buying as planned"}`, items: [] as Line[], metrics: at(rec.cash.days), liquidity_preserved: Math.round(rupees(rec.preservedPaise)) }
+  const alt = rec && sim.runs.recoveryInput && sim.runs.recoveryBasket
+    ? { label: `Recovery plan: call ${rec.calls.slice(0, 3).map((c) => c.name).join(", ") || "customers who owe you"} for ${inrText(rupees(rec.expectPaise))} and ${rec.delayed.length ? `defer ${rec.delayed.slice(0, 4).map((d) => d.name).join(", ")}` : "keep buying as planned"}`, items: [] as Line[], metrics: x.metrics(x.run(sim.runs.recoveryInput, x.arrivalsOf(sim.runs.recoveryBasket))), liquidity_preserved: Math.round(rupees(rec.preservedPaise)) }
     : null;
-  const verdict = action.type === "supplier_demand" ? (after.p_cashout > 0.1 ? "at-risk" : "ok") : after.p_cashout > before.p_cashout + 0.05 || sim.after.verdict === "short" ? "no-go" : "go";
+  const verdict = action.type === "supplier_demand" ? (after.p_cashout > 0.1 ? "at-risk" : "ok") : after.p_cashout > before.p_cashout + 0.05 ? "no-go" : "go";
   return { verdict, before, after, notes, alternative: alt, recommend: alt && (verdict === "no-go" || verdict === "at-risk") ? alt.label : undefined };
 }
 
