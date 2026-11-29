@@ -14,14 +14,18 @@ export function examplesFor(e: ExampleNames, locale: Locale = "en") {
     : [`2 kg ${e.product} and one ${e.product2}, cash`, `Gave ${e.customer} 500 rupees of goods on credit`, `One ${e.product2}, paid by UPI`];
   const stock = hi ? `${e.product} का स्टॉक कितना है?` : `How much ${e.product} is left?`;
   const today = hi ? "आज कितनी बिक्री हुई?" : "How much did we sell today?";
+  const forecast = hi ? "क्या अगले हफ्ते पैसा कम पड़ेगा?" : "Will cash run short next week?";
   return {
-    ask: [today, stock, hi ? `${e.customer} का कितना उधार है?` : `How much does ${e.customer} owe?`],
+    ask: [today, forecast, stock, hi ? `${e.customer} का कितना उधार है?` : `How much does ${e.customer} owe?`],
+    /** The forecasting question in `ask`, so the checks can hold it to the cash forecast. */
+    forecast,
     sale,
     guides: [
       { title: t("Record a sale"), say: sale.slice(0, 2) },
       { title: t("Check or add stock"), say: [stock, hi ? `20 किलो ${e.product} आई है` : `20 kg ${e.product} arrived`] },
       { title: t("Customer credit"), say: [hi ? `${e.customer2} का कितना उधार है?` : `How much does ${e.customer2} owe?`, hi ? `${e.customer} ने 200 रुपये वापस दिए` : `${e.customer} paid back 200 rupees`] },
       { title: t("Reports"), say: [today, hi ? "इस हफ्ते कितना मुनाफ़ा हुआ?" : "How much profit did we make this week?"] },
+      { title: t("Forecast"), say: [forecast, hi ? `${e.product2} कब खत्म होगा?` : `When will ${e.product2} run out?`] },
     ],
   };
 }

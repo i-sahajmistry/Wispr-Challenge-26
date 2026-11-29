@@ -67,6 +67,10 @@ const sentences: [string, IntentName, Partial<{ products: string[]; customer: st
   ["Aaj kya karna chahiye?", "morning_briefing", {}],
   ["What should I do today?", "morning_briefing", {}],
   ["Agle hafte paisa kam padega?", "cash_forecast", {}],
+  ["Will cash run short next week?", "cash_forecast", {}],
+  ["will I run out of money this month", "cash_forecast", {}],
+  ["how long will my cash last", "cash_forecast", {}],
+  ["How much will we sell next week?", "forecast_revenue", {}],
   ["10000 mein kya kharidun?", "purchase_plan", { amount_rupees: 10000 }],
   ["Mere paas 5000 ka budget hai, kya kharidun", "purchase_plan", { amount_rupees: 5000 }],
   ["Distributor 20000 pe 10% de raha hai, lun?", "what_if", { scenario: "scheme", amount_rupees: 20000, percent: 10 }],
@@ -280,6 +284,8 @@ for (const locale of ["en", "hi"] as const) {
     const got = parseTextWithRules(phrase, catalog);
     check(got.intent !== "unsupported" && got.intent !== "greeting", `example [${locale}] "${phrase}"`, got.intent);
   }
+  const fc = parseTextWithRules(ex.forecast, catalog);
+  check(fc.intent === "cash_forecast", `forecast example [${locale}] "${ex.forecast}" → cash_forecast`, fc.intent);
 }
 // Pack sizes read as words by the voice, not letters ("70g" was heard as "7 0 ghi").
 const sizes: [string, boolean, string][] = [
