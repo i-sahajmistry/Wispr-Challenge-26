@@ -3,7 +3,9 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { AlertIcon, CartIcon, ChartIcon, ClockIcon, ReceiptIcon, TruckIcon, UsersIcon, WalletIcon } from "@/components/ui/icons";
 import Briefing from "@/components/engine/Briefing";
+import ScoreBadge from "@/components/engine/ScoreBadge";
 import VoiceChat from "@/components/VoiceChat";
+import ShowMoreList from "@/components/ui/ShowMoreList";
 import { voiceProviders } from "@/lib/voiceProviders";
 import { Badge, Card, CardHeader, Skeleton, StatCard } from "@/components/ui/kit";
 import { formatDate, formatINR, formatQty, formatRs, formatWhen, PAYMENT_LABEL } from "@/lib/format";
@@ -14,7 +16,6 @@ import { examplesFor } from "@/lib/examples";
 import { getExampleNames, getLowStock, getRecentActivity, type Activity } from "@/lib/queries";
 import { addDays, istDate } from "@/lib/time";
 
-
 export default function Home() {
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 pb-14 pt-6 sm:px-6 sm:pt-8 lg:pb-8">
@@ -23,6 +24,13 @@ export default function Home() {
           <HomeTitle />
         </Suspense>
       </h1>
+
+      {/* Phones: the survival score as a slim bar (desktop has it in the side menu). */}
+      <Suspense fallback={null}>
+        <div className="-mb-3 lg:hidden">
+          <ScoreBadge variant="bar" />
+        </div>
+      </Suspense>
 
       <Suspense fallback={<Skeleton className="h-56" />}>
         <VoiceHero />
@@ -122,6 +130,8 @@ async function Kpis() {
 }
 
 const noon = (day: string) => new Date(`${day}T12:00:00+05:30`);
+/** Rows shown in the dues and low-stock cards before "Show more". */
+const SHOW_FIRST = 4;
 
 async function DuesCard() {
   await connection();
@@ -136,25 +146,30 @@ async function DuesCard() {
         <p className="py-6 text-center text-muted">{t("No payments due this week. 👍")}</p>
       ) : (
         <>
-          <ul className="divide-y divide-line">
-            {cash.dues.map((d, i) => (
-              <li key={`${d.on}-${d.title}-${i}`} className="flex items-center justify-between gap-3 py-3">
-                <div className="min-w-0">
-                  <p className="truncate font-semibold">{t(d.title)}</p>
-                  <p className={`text-base ${d.on <= addDays(today, 1) ? "font-semibold text-danger" : "text-muted"}`}>
-                    {d.on < today
-                      ? t("Overdue since {date}", { date: formatDate(noon(d.on), locale) })
-                      : d.on === today
-                        ? t("Today · {date}", { date: formatDate(noon(d.on), locale) })
-                        : d.on === addDays(today, 1)
-                          ? t("Tomorrow · {date}", { date: formatDate(noon(d.on), locale) })
-                          : formatDate(noon(d.on), locale)}
-                  </p>
-                </div>
-                <p className="num shrink-0 text-lg font-bold">{formatRs(d.amountPaise)}</p>
-              </li>
-            ))}
-          </ul>
+          <ShowMoreList
+            first={SHOW_FIRST}
+            itemClassName="flex items-center justify-between gap-3 py-3"
+            rows={cash.dues.map((d, i) => ({
+              key: `${d.on}-${d.title}-${i}`,
+              node: (
+                <>
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold">{t(d.title)}</p>
+                    <p className={`text-base ${d.on <= addDays(today, 1) ? "font-semibold text-danger" : "text-muted"}`}>
+                      {d.on < today
+                        ? t("Overdue since {date}", { date: formatDate(noon(d.on), locale) })
+                        : d.on === today
+                          ? t("Today · {date}", { date: formatDate(noon(d.on), locale) })
+                          : d.on === addDays(today, 1)
+                            ? t("Tomorrow · {date}", { date: formatDate(noon(d.on), locale) })
+                            : formatDate(noon(d.on), locale)}
+                    </p>
+                  </div>
+                  <p className="num shrink-0 text-lg font-bold">{formatRs(d.amountPaise)}</p>
+                </>
+              ),
+            }))}
+          />
           <p className={`mt-3 rounded-xl p-3 text-base ${short ? "bg-warn-soft text-warn" : "bg-brand-soft text-brand-dark"}`}>
             {short
               ? t("Total {due} · you have {cash} now, so this week's sales must cover the rest.", { due: formatRs(cash.duePaise), cash: formatRs(cash.availablePaise) })
@@ -169,26 +184,31 @@ async function DuesCard() {
 async function LowStockCard() {
   await connection();
   const { t, locale } = await getI18n();
-  const low = await getLowStock(5);
+  const low = await getLowStock();
   return (
     <Card>
       <CardHeader icon={<AlertIcon size={24} className="text-warn-mark" />} title={t("Low Stock Alerts")} href="/inventory?filter=low" />
       {low.length === 0 ? (
         <p className="py-6 text-center text-muted">{t("Everything is in stock. 👍")}</p>
       ) : (
-        <ul className="divide-y divide-line">
-          {low.map((p) => (
-            <li key={p.id} className="flex items-center justify-between gap-3 py-3">
-              <div className="min-w-0">
-                <p className="truncate font-semibold">{p.name}</p>
-                <p className={`num text-base font-medium ${p.quantity <= p.minStock / 3 ? "text-danger" : "text-warn"}`}>
-                  {t("Only {qty} left", { qty: formatQty(p.quantity, p.unit, locale) })}
-                </p>
-              </div>
-              <Badge tone={p.quantity <= p.minStock / 3 ? "red" : "amber"}>{t("Order soon")}</Badge>
-            </li>
-          ))}
-        </ul>
+        <ShowMoreList
+          first={SHOW_FIRST}
+          itemClassName="flex items-center justify-between gap-3 py-3"
+          rows={low.map((p) => ({
+            key: p.id,
+            node: (
+              <>
+                <div className="min-w-0">
+                  <p className="truncate font-semibold">{p.name}</p>
+                  <p className={`num text-base font-medium ${p.quantity <= p.minStock / 3 ? "text-danger" : "text-warn"}`}>
+                    {t("Only {qty} left", { qty: formatQty(p.quantity, p.unit, locale) })}
+                  </p>
+                </div>
+                <Badge tone={p.quantity <= p.minStock / 3 ? "red" : "amber"}>{t("Order soon")}</Badge>
+              </>
+            ),
+          }))}
+        />
       )}
     </Card>
   );
