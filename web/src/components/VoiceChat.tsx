@@ -376,7 +376,7 @@ export default function VoiceChat({
   const micLabel = recording ? t("Done speaking") : speaking ? t("Interrupt and speak") : t("Tap and speak");
   const micTone = recording ? "bg-danger shadow-red-900/25" : "bg-brand shadow-emerald-900/25 hover:bg-brand-dark";
   const controls = (compact: boolean) => {
-    const size = compact ? "h-11 w-11" : "min-h-12 flex-1 px-3 sm:flex-none sm:px-4";
+    const size = compact ? "h-11 w-11" : "min-h-12 flex-1 whitespace-nowrap px-2 sm:flex-none sm:px-4";
     return (
       <div className={`flex shrink-0 items-center gap-2 ${compact ? "" : "w-full sm:w-auto"}`}>
         <button
@@ -429,19 +429,18 @@ export default function VoiceChat({
           {recording ? <StopIcon size={44} className="relative size-9 sm:size-11" /> : <MicIcon size={52} className="relative size-10 sm:size-[52px]" />}
         </button>
         <div className="min-w-0 flex-1">
-          {embedded && <p className="text-xl font-bold leading-tight sm:text-[24px]">{t("Just speak…")} 🎙️</p>}
-          <p className="min-h-7 text-xl font-bold" aria-live="polite" data-testid="voice-status">{status}</p>
-          <p className="text-base text-muted">
-            {session ? t("I keep listening. Say “stop” to pause.") : embedded ? t("Record sales, check stock or log credit by voice, in Hindi or English. We always ask before saving anything.") : t("🔒 Audio is not saved. Never share OTPs, bank details or Aadhaar.")}
+          <p className="min-h-7 text-xl font-bold sm:text-[24px]" aria-live="polite" data-testid="voice-status">{status}</p>
+          <p className="mt-0.5 text-sm text-muted sm:text-base">
+            {session ? t("I keep listening. Say “stop” to pause.") : embedded ? t("Ask or record sales, cash, stock and credit, in Hindi or English. Nothing is saved until you confirm.") : t("🔒 Audio is not saved. Never share OTPs, bank details or Aadhaar.")}
           </p>
         </div>
         {controls(false)}
       </div>
       {recording && voice.liveText && <p className="w-full rounded-xl border border-line bg-card p-3 text-lg">{voice.liveText}</p>}
       {messages.length === 0 && suggestions.length > 0 && (
-        <div aria-label={t("Try saying")} className="flex flex-col gap-2 border-t border-emerald-100 pt-3">
-          <p className="text-base font-semibold text-muted">{t("Try saying:")}</p>
-          <div className="flex flex-wrap gap-2">
+        <div aria-label={t("Try saying")} className="flex flex-wrap items-center gap-2 border-t border-emerald-100 pt-3">
+          <p className="text-sm font-semibold text-muted">{t("Try saying:")}</p>
+          <div className="contents">
             {suggestions.map((s) => (
               <button
                 key={s}
@@ -451,7 +450,7 @@ export default function VoiceChat({
                   unlockAudio();
                   void send(s);
                 }}
-                className="min-h-12 rounded-full border border-line bg-card px-4 text-base font-medium shadow-sm hover:border-brand disabled:opacity-60"
+                className="min-h-11 rounded-full border border-line bg-card px-3.5 text-sm font-medium shadow-sm hover:border-brand disabled:opacity-60 sm:text-base"
               >
                 “{s}”
               </button>

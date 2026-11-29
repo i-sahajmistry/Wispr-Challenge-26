@@ -15,10 +15,14 @@ export function examplesFor(e: ExampleNames, locale: Locale = "en") {
   const stock = hi ? `${e.product} का स्टॉक कितना है?` : `How much ${e.product} is left?`;
   const today = hi ? "आज कितनी बिक्री हुई?" : "How much did we sell today?";
   const forecast = hi ? "क्या अगले हफ्ते पैसा कम पड़ेगा?" : "Will cash run short next week?";
+  /** The short "Try saying" chips under the mic: three quick ones, one each for sales, cash and stock. */
+  /** "Aata (loose)" reads as "Aata" on a chip; the parser still finds the product. */
+  const short = e.product.replace(/\s*\(.*?\)/g, "");
+  const shortForecast = hi ? "क्या पैसा कम पड़ेगा?" : "Will cash run short?";
   return {
-    ask: [today, forecast, stock, hi ? `${e.customer} का कितना उधार है?` : `How much does ${e.customer} owe?`],
+    ask: [hi ? "आज की बिक्री?" : "Today's sales?", shortForecast, hi ? `${short} कितना बचा?` : `How much ${short} left?`],
     /** The forecasting question in `ask`, so the checks can hold it to the cash forecast. */
-    forecast,
+    forecast: shortForecast,
     sale,
     guides: [
       { title: t("Record a sale"), say: sale.slice(0, 2) },

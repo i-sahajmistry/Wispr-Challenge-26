@@ -213,6 +213,7 @@ export const v2: Record<string, string> = {
   "Mute": "आवाज़ बंद",
   "Muted": "आवाज़ बंद है",
   "What can I say?": "मैं क्या बोल सकता हूँ?",
+  "Ask or record sales, cash, stock and credit, in Hindi or English. Nothing is saved until you confirm.": "बिक्री, नकद, स्टॉक और उधार, सब पूछिए या दर्ज कीजिए, हिन्दी या अंग्रेज़ी में। आपकी हाँ के बिना कुछ सेव नहीं होता।",
   "Record sales, check stock or log credit by voice, in Hindi or English. We always ask before saving anything.": "बिक्री, स्टॉक या उधार, सब बोलकर, हिन्दी या अंग्रेज़ी में। कुछ भी सेव करने से पहले हम आपसे पूछेंगे।",
   "Speak or type in Hindi or English. We will ask you before saving anything.": "हिन्दी या अंग्रेज़ी में बोलिए या लिखिए। कुछ भी सेव करने से पहले हम आपसे पूछेंगे।",
   "Show fewer": "कम दिखाएँ",
