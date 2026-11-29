@@ -1,8 +1,10 @@
 // Checks the money engine's arithmetic without a database. Run: npm run engine:check
 import { projectCash, type CashInput } from "../src/lib/engine/cashflow";
 import { backtest, deliveries, forecastProduct, type ProductHistory } from "../src/lib/engine/demand";
+import { briefing } from "../src/lib/engine/decisions";
 import { bestBasket, expectedSales, idealBasket, productOptions, type ProductOptions } from "../src/lib/engine/optimizer";
 import { buildMoneyPanel, buildPnl, fixedAllocation, type FlowRow } from "../src/lib/engine/profit";
+import { applyScenario, collectionCalls, verdictOf, withCalls } from "../src/lib/engine/scenario";
 import { FLAT, dayList, learnSeasonality, weekdayOf } from "../src/lib/engine/seasonality";
 import { addDays, addMonths, daysInMonth } from "../src/lib/time";
 import { seedHistory } from "./engine-fixture";
@@ -144,6 +146,49 @@ check(monotone, "more budget never gives less profit");
 const ideal = idealBasket(opts, today);
 check(ideal.lines.every((l) => Math.abs(l.qty / l.packSize - Math.round(l.qty / l.packSize)) < 1e-9), "every line is whole packs");
 check(!ideal.lines.some((l) => l.name === "Oil"), "15 days of stock: not bought even with unlimited money");
+
+// What-ifs: a supplier asking early, late udhaar, slow sales, money taken out
+const ids = ["c1"];
+const early = projectCash(applyScenario(cashIn, { supplier: { name: "Sharma", amountPaise: 800_000, inDays: 1 } }, ids));
+check(early.days[1].billsPaise === 800_000 && early.days[3].billsPaise === 400_000, "supplier asking ₹8,000 tomorrow moves that much of their bill up", `${early.days[1].billsPaise} ${early.days[3].billsPaise}`);
+check(early.totals.outPaise === cash.totals.outPaise && early.lowest.paise <= cash.lowest.paise, "paying early changes when money leaves, not how much");
+const more = projectCash(applyScenario(cashIn, { supplier: { name: "Sharma", amountPaise: 1_500_000, inDays: 1 } }, ids));
+check(more.days[1].billsPaise === 1_500_000 && more.days[3].billsPaise === 0 && more.totals.outPaise === cash.totals.outPaise + 300_000, "asking more than the open bills: the rest is extra", `${more.days[1].billsPaise} ${more.days[3].billsPaise}`);
+const late = projectCash(applyScenario(cashIn, { late: { days: 3 } }, ids));
+check(late.days.slice(0, 3).every((d) => d.collectionsPaise === 0) && late.days[3].collectionsPaise > 0, "udhaar 3 days late: nothing comes in for 3 days");
+const slowSales = projectCash(applyScenario(cashIn, { salesDown: 0.2 }, ids));
+check(Math.abs(slowSales.days[1].salesPaise - cash.days[1].salesPaise * 0.8) <= 1, "sales 20% down");
+const take = projectCash(applyScenario(cashIn, { withdrawalPaise: 500_000 }, ids));
+check(take.days[0].ownerPaise === cash.days[0].ownerPaise + 500_000, "money taken out today leaves today");
+const at = (paise: number) => verdictOf({ ...cash, lowest: { day: today, paise } });
+check(at(-1) === "short" && at(cash.bufferPaise - 1) === "tight" && at(cash.bufferPaise) === "ok", "verdict: below zero is short, below the cushion is tight");
+
+// Recover: whom to call
+const people = [
+  { id: "a", name: "A", owedPaise: 400_000, late: false },
+  { id: "b", name: "B", owedPaise: 900_000, late: true },
+  { id: "c", name: "C", owedPaise: 300_000, late: false },
+  { id: "d", name: "D", owedPaise: 20_000, late: false },
+];
+const calls = collectionCalls(people, 450_000);
+check(calls[0].id === "b" && calls.every((c, i) => i === 0 || c.expectPaise <= calls[i - 1].expectPaise), "most expected money first", JSON.stringify(calls.map((c) => c.id)));
+check(calls.reduce((s, c) => s + c.expectPaise, 0) >= 450_000 && calls.length <= 5 && !calls.some((c) => c.id === "d"), "calls cover the gap, skip tiny balances", JSON.stringify(calls));
+check(collectionCalls(people, 450_000, "b").every((c) => c.id !== "b") && collectionCalls(people, 0).length === 0, "skips the customer said to be late; no gap, no calls");
+const one = collectionCalls([{ id: "c1", name: "A", owedPaise: 100_000, late: false }], 50_000);
+const called = projectCash(withCalls(cashIn, one, ids, 1));
+check(called.days[1].collectionsPaise >= one[0].expectPaise && called.days.reduce((s, d) => s + d.collectionsPaise, 0) === 100_000, "called money comes tomorrow; never more than they owe", String(called.days.reduce((s, d) => s + d.collectionsPaise, 0)));
+
+// Morning briefing
+const acts = briefing({
+  today,
+  demand: { products: [f2, slow, milk], orderCostPaise: 0, runningOut: 1, lockedPaise: 0, expiryPaise: 0 },
+  cash,
+  customers: [{ id: "x", name: "Mohan", owedPaise: 300_000, late: true, lastPaidOn: addDays(today, -40), repaidPerDayPaise: 0 }, { id: "y", name: "Regular", owedPaise: 50_000, late: false, lastPaidOn: today, repaidPerDayPaise: 10_000 }],
+  bills: [{ supplier: "Sharma", dueOn: addDays(today, 2), owedPaise: 600_000 }],
+});
+const kinds = acts.map((a) => a.kind);
+check(acts.length <= 5 && acts.every((a, i) => i === 0 || a.score <= acts[i - 1].score), "at most 5 actions, biggest first");
+check(["collect", "pay", "restock", "overstock"].every((k) => kinds.includes(k as (typeof kinds)[number])) && kinds.includes("crunch") === (cash.crunch !== null), "briefing covers udhaar, bills, restock, overstock and a coming crunch", kinds.join(","));
 
 console.log(failed ? `\n${failed} failed` : "\nAll passed");
 process.exit(failed ? 1 : 0);

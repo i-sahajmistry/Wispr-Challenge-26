@@ -38,7 +38,9 @@ function niceStep(range: number) {
  * Cash in drawer + bank each night: the expected line, a pessimistic dashed line, and the safety
  * cushion. Hover, tap or use the arrow keys to read a day; the table view has every number.
  */
-export function CashChart({ points, bufferPaise }: { points: CashPoint[]; bufferPaise: number }) {
+const DEFAULT_LABELS = { main: "Expected", second: "If sales are slow and udhaar comes late", mainShort: "expected", secondShort: "if slow" };
+
+export function CashChart({ points, bufferPaise, labels = DEFAULT_LABELS }: { points: CashPoint[]; bufferPaise: number; labels?: typeof DEFAULT_LABELS }) {
   const [active, setActive] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -84,11 +86,11 @@ export function CashChart({ points, bufferPaise }: { points: CashPoint[]; buffer
       <ul className="mb-3 flex flex-wrap gap-x-5 gap-y-1 text-base text-muted" aria-label="Legend">
         <li className="flex items-center gap-2">
           <svg width="24" height="8" aria-hidden="true"><line x1="0" y1="4" x2="24" y2="4" stroke="var(--color-brand)" strokeWidth="2.5" /></svg>
-          Expected
+          {labels.main}
         </li>
         <li className="flex items-center gap-2">
           <svg width="24" height="8" aria-hidden="true"><line x1="0" y1="4" x2="24" y2="4" stroke="var(--color-warn-mark)" strokeWidth="2.5" strokeDasharray="5 4" /></svg>
-          If sales are slow and udhaar comes late
+          {labels.second}
         </li>
         <li className="flex items-center gap-2">
           <svg width="24" height="8" aria-hidden="true"><line x1="0" y1="4" x2="24" y2="4" stroke="var(--color-faint)" strokeWidth="1.5" strokeDasharray="2 3" /></svg>
@@ -159,12 +161,12 @@ export function CashChart({ points, bufferPaise }: { points: CashPoint[]; buffer
             <p className="mt-1 flex items-center gap-2">
               <svg width="16" height="6" aria-hidden="true"><line x1="0" y1="3" x2="16" y2="3" stroke="var(--color-brand)" strokeWidth="2.5" /></svg>
               <b className="num text-lg text-ink">{formatRs(a.expectedPaise)}</b>
-              <span className="text-muted">expected</span>
+              <span className="text-muted">{labels.mainShort}</span>
             </p>
             <p className="flex items-center gap-2">
               <svg width="16" height="6" aria-hidden="true"><line x1="0" y1="3" x2="16" y2="3" stroke="var(--color-warn-mark)" strokeWidth="2.5" strokeDasharray="4 3" /></svg>
               <b className="num text-ink">{formatRs(a.lowPaise)}</b>
-              <span className="text-muted">if slow</span>
+              <span className="text-muted">{labels.secondShort}</span>
             </p>
             {a.events.length > 0 && (
               <ul className="mt-2 border-t border-line pt-2 text-muted">
@@ -183,8 +185,8 @@ export function CashChart({ points, bufferPaise }: { points: CashPoint[]; buffer
             <thead className="text-sm text-muted">
               <tr>
                 <th className="py-2 pr-3 font-semibold">Day</th>
-                <th className="py-2 pr-3 text-right font-semibold">Expected</th>
-                <th className="py-2 pr-3 text-right font-semibold">If slow</th>
+                <th className="py-2 pr-3 text-right font-semibold capitalize">{labels.mainShort}</th>
+                <th className="py-2 pr-3 text-right font-semibold capitalize">{labels.secondShort}</th>
                 <th className="py-2 font-semibold">Payments</th>
               </tr>
             </thead>

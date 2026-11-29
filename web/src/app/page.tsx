@@ -3,7 +3,9 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import {
   AlertIcon,
+  BoxIcon,
   CartIcon,
+  CheckIcon,
   ChartIcon,
   ClockIcon,
   MicIcon,
@@ -15,6 +17,8 @@ import {
 import { Badge, Card, CardHeader, Skeleton, StatCard } from "@/components/ui/kit";
 import { formatDate, formatINR, formatQty, formatRs, formatWhen, formatWeekday, PAYMENT_LABEL } from "@/lib/format";
 import { getCashPosition, getPeriodBooks } from "@/lib/engine/books";
+import { getBriefing } from "@/lib/engine/briefing";
+import type { ActionKind } from "@/lib/engine/decisions";
 import { getLowStock, getRecentActivity, type Activity } from "@/lib/queries";
 import { addDays, istDate } from "@/lib/time";
 
@@ -47,6 +51,10 @@ export default function Home() {
         }
       >
         <Kpis />
+      </Suspense>
+
+      <Suspense fallback={<Skeleton className="h-96" />}>
+        <BriefingCard />
       </Suspense>
 
 
@@ -150,6 +158,52 @@ async function Kpis() {
         note={low.length > 0 ? "Order soon" : "All stocked up"}
       />
     </section>
+  );
+}
+
+const ACTION_STYLE: Record<ActionKind, { icon: typeof CartIcon; className: string }> = {
+  crunch: { icon: AlertIcon, className: "bg-danger-soft text-danger" },
+  collect: { icon: UsersIcon, className: "bg-amber-100 text-amber-800" },
+  pay: { icon: ReceiptIcon, className: "bg-warn-soft text-warn" },
+  restock: { icon: TruckIcon, className: "bg-sky-100 text-sky-800" },
+  overstock: { icon: BoxIcon, className: "bg-violet-100 text-violet-800" },
+  expiry: { icon: ClockIcon, className: "bg-orange-100 text-orange-800" },
+};
+
+async function BriefingCard() {
+  await connection();
+  const { actions, cash } = await getBriefing();
+  return (
+    <Card>
+      <CardHeader icon={<CheckIcon size={24} className="text-brand" />} title="Aaj kya karein" href={cash.crunch ? "/simulate" : "/plan"} linkLabel={cash.crunch ? "Plan for a surprise" : "Purchase plan"} />
+      {actions.length === 0 ? (
+        <p className="py-6 text-center text-muted">Aaj sab theek hai. Koi zaroori kaam nahi. 👍</p>
+      ) : (
+        <ol className="flex flex-col gap-3">
+          {actions.map((a, i) => {
+            const style = ACTION_STYLE[a.kind];
+            const Icon = style.icon;
+            return (
+              <li key={a.kind + a.title}>
+                <Link href={a.href} className="flex items-start gap-3 rounded-2xl border border-line p-3 hover:border-brand sm:p-4">
+                  <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${style.className}`} aria-hidden="true">
+                    <Icon size={24} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-lg font-bold leading-snug">
+                      <span className="sr-only">{i + 1}. </span>
+                      {a.title}
+                    </span>
+                    <span className="mt-1 block text-base text-muted">{a.why}</span>
+                  </span>
+                  <span className="hidden shrink-0 self-center text-base font-semibold text-brand-dark sm:block">{a.linkLabel} →</span>
+                </Link>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </Card>
   );
 }
 

@@ -51,8 +51,8 @@ export async function loadShop(now = new Date()) {
     rows<{ paid: string; total: string }>(sql`
       select coalesce(sum(paid_paise), 0) as paid, coalesce(sum(total_paise), 0) as total
       from sales where created_at >= ${since(28)}::timestamptz and created_at < ${iso(todayStart)}::timestamptz`),
-    rows<{ name: string; owed: string; repaid: string; credit: string; payments: string; last_paid: string | null }>(sql`
-      select c.name, coalesce(sum(l.amount_paise), 0) as owed,
+    rows<{ id: string; name: string; owed: string; repaid: string; credit: string; payments: string; last_paid: string | null }>(sql`
+      select c.id, c.name, coalesce(sum(l.amount_paise), 0) as owed,
              coalesce(-sum(l.amount_paise) filter (where l.type = 'repayment' and l.created_at >= ${since(56)}::timestamptz), 0) as repaid,
              coalesce(sum(l.amount_paise) filter (where l.type = 'credit_sale' and l.created_at >= ${since(56)}::timestamptz), 0) as credit,
              count(*) filter (where l.type = 'repayment' and l.created_at >= ${since(56)}::timestamptz) as payments,
@@ -116,7 +116,7 @@ export async function loadShop(now = new Date()) {
   };
   const owing = customers
     .filter((c) => n(c.owed) > 0 || n(c.credit) > 0)
-    .map((c) => ({ name: c.name, owedPaise: Math.max(0, n(c.owed)), repaidPerDayPaise: n(c.repaid) / 56, creditPerDayPaise: n(c.credit) / 56, late: late(c) }));
+    .map((c) => ({ id: c.id, name: c.name, lastPaidOn: c.last_paid, owedPaise: Math.max(0, n(c.owed)), repaidPerDayPaise: n(c.repaid) / 56, creditPerDayPaise: n(c.credit) / 56, late: late(c) }));
 
   // Owner's weekly take-home: the usual weekday and the average week.
   const weekdays = owner.map((o) => weekdayOf(o.day));

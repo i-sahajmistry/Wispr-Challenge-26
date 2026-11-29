@@ -46,3 +46,13 @@ export function formatQty(quantity: number, unit: string): string {
 }
 
 export const PAYMENT_LABEL: Record<string, string> = { cash: "Cash", upi: "UPI", credit: "Udhar", mixed: "Part udhar" };
+
+/** "₹10,000", "10000", "10k" → paise; anything else → null. */
+export function parseRupees(raw: unknown): number | null {
+  if (typeof raw !== "string") return null;
+  const t = raw.trim().toLowerCase().replace(/[₹,\s]/g, "").replace(/rs\.?/, "");
+  const m = t.match(/^(\d+(?:\.\d+)?)(k)?$/);
+  if (!m) return null;
+  const rupees = Number(m[1]) * (m[2] ? 1000 : 1);
+  return rupees >= 0 && rupees <= 10_000_000 ? Math.round(rupees) * 100 : null;
+}

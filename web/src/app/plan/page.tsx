@@ -6,7 +6,7 @@ import { AlertIcon, CartIcon, ChartIcon, TruckIcon, WalletIcon } from "@/compone
 import { Badge, Card, CardHeader, Skeleton, StatCard } from "@/components/ui/kit";
 import type { BasketLine } from "@/lib/engine/optimizer";
 import { getPlan, type Plan } from "@/lib/engine/plan";
-import { formatQty, formatRs } from "@/lib/format";
+import { formatQty, formatRs, parseRupees as parseBudget } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Purchase Plan · Dukaan CFO" };
 
@@ -38,16 +38,6 @@ export default function PlanPage({ searchParams }: PageProps<"/plan">) {
   );
 }
 
-/** "₹10,000", "10000", "10k" → paise; anything else → null. */
-function parseBudget(raw: unknown): number | null {
-  if (typeof raw !== "string") return null;
-  const t = raw.trim().toLowerCase().replace(/[₹,\s]/g, "").replace(/rs\.?/, "");
-  const m = t.match(/^(\d+(?:\.\d+)?)(k)?$/);
-  if (!m) return null;
-  const rupees = Number(m[1]) * (m[2] ? 1000 : 1);
-  return rupees >= 0 && rupees <= 10_000_000 ? Math.round(rupees) * 100 : null;
-}
-
 async function PlanView({ searchParams }: { searchParams: PageProps<"/plan">["searchParams"] }) {
   await connection();
   const sp = await searchParams;
@@ -69,6 +59,12 @@ async function PlanView({ searchParams }: { searchParams: PageProps<"/plan">["se
           <Dropped plan={plan} />
         </div>
       </div>
+      <Link
+        href={`/simulate?budget=${Math.round(plan.budgetPaise / 100)}`}
+        className="flex min-h-14 items-center justify-center gap-2 rounded-2xl border border-line bg-card px-6 text-lg font-semibold text-brand-dark hover:border-brand"
+      >
+        <AlertIcon size={22} /> What if a supplier asks for money early? Test this plan
+      </Link>
       <HowItWorks plan={plan} />
     </>
   );

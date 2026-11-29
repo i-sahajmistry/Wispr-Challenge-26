@@ -19,7 +19,15 @@ export type CashInput = {
   salesSwing: number;
   /** Share of sales paid on the spot (the rest goes on udhaar). */
   paidShare: number;
-  customers: { name: string; owedPaise: number; repaidPerDayPaise: number; creditPerDayPaise: number; late: boolean }[];
+  customers: {
+    name: string;
+    owedPaise: number;
+    repaidPerDayPaise: number;
+    creditPerDayPaise: number;
+    late: boolean;
+    /** What-ifs: pays nothing for this many days. */
+    holdDays?: number;
+  }[];
   /** Open supplier bills. */
   bills: { on: string; title: string; amountPaise: number }[];
   obligations: { title: string; kind: string; amountPaise: number; nextDueOn: string; recurrence: "monthly" | "once" }[];
@@ -30,6 +38,10 @@ export type CashInput = {
   /** Usual restocking per supplier: the next order, then what sold since the last delivery. */
   restock: { supplier: string; creditDays: number; visitDays: number[]; firstOrderPaise: number; dailyCostPaise: number[] }[];
   bufferPaise: number;
+  /** What-ifs and plans: one-off money out (a supplier asking early, a withdrawal). */
+  extraOut?: { on: string; title: string; amountPaise: number; kind: CashEvent["kind"] }[];
+  /** One-off money in (udhaar collected by calling customers). */
+  extraIn?: { on: string; title: string; amountPaise: number }[];
 };
 
 export type CashEvent = { title: string; amountPaise: number; kind: "supplier" | "restock" | "fixed" | "owner" };
@@ -78,6 +90,9 @@ export function projectCash(i: CashInput) {
   };
 
   for (const b of i.bills) add(offset(b.on), { title: b.title, amountPaise: b.amountPaise, kind: "supplier" });
+  for (const e of i.extraOut ?? []) add(offset(e.on), { title: e.title, amountPaise: e.amountPaise, kind: e.kind });
+  const extraIn = new Array<number>(H).fill(0);
+  for (const e of i.extraIn ?? []) if (offset(e.on) < H) extraIn[offset(e.on)] += e.amountPaise;
   const last = addDays(i.today, H - 1);
   for (const o of i.obligations) {
     for (let due = o.nextDueOn; due <= last; due = addMonths(due, 1)) {
@@ -109,11 +124,11 @@ export function projectCash(i: CashInput) {
     let collections = 0;
     i.customers.forEach((c, k) => {
       owed[k] += c.creditPerDayPaise * share;
-      const pay = Math.min(owed[k], c.repaidPerDayPaise * (c.late ? 0.5 : 1) * share);
+      const pay = d < (c.holdDays ?? 0) ? 0 : Math.min(owed[k], c.repaidPerDayPaise * (c.late ? 0.5 : 1) * share);
       owed[k] -= pay;
       collections += pay;
     });
-    collections = r(collections);
+    collections = r(collections) + extraIn[d];
     const sum = (kind: CashEvent["kind"]) => events[d].filter((e) => e.kind === kind).reduce((s, e) => s + e.amountPaise, 0);
     const expenses = r(i.expensesPerDayPaise * share);
     const bills = sum("supplier");
