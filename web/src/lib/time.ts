@@ -3,8 +3,19 @@
 
 const IST_OFFSET_MS = 330 * 60_000;
 
+/**
+ * The app's "now". Normally the real time. Set DEMO_NOW (an ISO time, e.g. 2026-11-30T11:30:00+05:30)
+ * to pin the clock, so a demo database reset with the same `--at` shows the same numbers on every
+ * machine and every day: video, deck and live site stay identical.
+ */
+export function clockNow(): Date {
+  const pinned = typeof process === "undefined" ? undefined : process.env.DEMO_NOW;
+  const at = pinned ? Date.parse(pinned) : NaN;
+  return Number.isNaN(at) ? new Date() : new Date(at);
+}
+
 /** "YYYY-MM-DD" of the given instant in India. */
-export function istDate(at: Date = new Date()): string {
+export function istDate(at: Date = clockNow()): string {
   return new Date(at.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
 }
 
@@ -38,7 +49,7 @@ export function daysInMonth(day: string): number {
 }
 
 /** [start, end) of India-time ranges, for queries. */
-export function istRange(kind: "today" | "yesterday" | "week" | "month" | "last_month", now: Date = new Date()) {
+export function istRange(kind: "today" | "yesterday" | "week" | "month" | "last_month", now: Date = clockNow()) {
   const today = istDate(now);
   const [y, m] = today.split("-").map(Number);
   const monthStart = `${y}-${String(m).padStart(2, "0")}-01`;

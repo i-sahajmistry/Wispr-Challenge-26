@@ -10,6 +10,7 @@ import { inr, pct } from "@/lib/engine/fmt";
 import { attempt, getForecast } from "@/lib/engine/advice";
 import { formatRs, formatShortDate } from "@/lib/format";
 import { getI18n } from "@/lib/i18n/server";
+import { clockNow } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Survival Forecast · Dukaan CFO" };
 
@@ -26,7 +27,7 @@ export default function ForecastPage() {
 async function Forecast() {
   await connection();
   const { t, locale } = await getI18n();
-  const [r, position] = await Promise.all([attempt(getForecast()), getCashPosition(new Date(), 14)]);
+  const [r, position] = await Promise.all([attempt(getForecast()), getCashPosition(clockNow(), 14)]);
   const title = <PageTitle title={t("Survival forecast")} subtitle={t("The next 30 days: how much cash you will have, what will run out, and when trouble may come.")} />;
   if (!r.ok) return <>{title}<EngineOffline message={r.error} /></>;
   const f = r.data, c = f.cash, n = c.p50.length;

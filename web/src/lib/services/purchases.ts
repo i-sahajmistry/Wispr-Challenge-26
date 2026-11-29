@@ -4,7 +4,7 @@ import { lineTotalPaise, roundQty } from "@/lib/money";
 import { ServiceError, assertPositiveQty } from "@/lib/services/errors";
 import { moveStock } from "@/lib/services/inventory";
 import { applyAdvance } from "@/lib/services/suppliers";
-import { addDays, istDate } from "@/lib/time";
+import { addDays, istDate, clockNow } from "@/lib/time";
 
 const { purchases, purchaseItems, products, suppliers } = schema;
 
@@ -46,7 +46,7 @@ export async function recordPurchase(ex: Executor, input: PurchaseInput) {
     const totalPaise = lines.reduce((s, l) => s + l.totalPaise, 0);
     const paidPaise = Math.min(Math.max(input.paidPaise ?? (supplier.creditDays > 0 ? 0 : totalPaise), 0), totalPaise);
     const days = input.dueInDays != null && input.dueInDays >= 0 ? Math.round(input.dueInDays) : supplier.creditDays;
-    const dueOn = paidPaise < totalPaise ? addDays(istDate(input.at ?? new Date()), days) : null;
+    const dueOn = paidPaise < totalPaise ? addDays(istDate(input.at ?? clockNow()), days) : null;
     const at = input.at ? { createdAt: input.at } : {};
     const [purchase] = await tx
       .insert(purchases)

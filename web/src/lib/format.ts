@@ -1,6 +1,7 @@
 // Display helpers in Indian formats. Shared by server and client components.
 import { translate, localeTag, type Locale } from "@/lib/i18n/core";
 import { formatINR } from "@/lib/money";
+import { clockNow } from "@/lib/time";
 export { formatINR };
 
 /** Whole rupees for summaries and reports: ₹32,342 (exact paise stay in bills and khata). */
@@ -24,7 +25,7 @@ export const formatTime = (d: Date | string, l: Locale = "en") => {
 export const formatWeekday = (d: Date | string, l: Locale = "en") => fmt(l, { weekday: "long" }).format(new Date(d));
 
 /** "Today, 10:30 am", "Yesterday, 6:05 pm" or "26 Nov, 9:00 am" (India time). */
-export function formatWhen(d: Date | string, now = new Date(), l: Locale = "en"): string {
+export function formatWhen(d: Date | string, now = clockNow(), l: Locale = "en"): string {
   const day = (x: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(x);
   const at = new Date(d);
   const yesterday = new Date(now.getTime() - 86_400_000);

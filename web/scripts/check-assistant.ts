@@ -1,6 +1,6 @@
 // Checks the assistant's keyword fallback (used when no LLM key is set) and the name resolver,
 // without the database: the catalog is built from the seed data. Run: npm run assistant:check
-import { parseTextWithRules, quickAnswer, wasSaid, type Intent, type IntentName, type Item } from "../src/lib/assistant/intent";
+import { parseTextWithRules, quickAnswer, spokenAmount, wasSaid, type Intent, type IntentName, type Item } from "../src/lib/assistant/intent";
 import { customerEntry, productEntry, resolve, supplierEntry, type Catalog } from "../src/lib/assistant/resolve";
 import { splitOperations } from "../src/lib/assistant/compound";
 import { namedProductsOnly, stockBought, verifyEntry } from "../src/lib/assistant/verify";
@@ -225,7 +225,7 @@ for (const [text, intent, customer, supplier] of sameNames) {
 const quick: [string, "confirm" | "cancel" | null][] = [
   ["haan", "confirm"], ["Haan, save karo", "confirm"], ["theek hai", "confirm"], ["ok", "confirm"], ["हाँ", "confirm"],
   ["nahi", "cancel"], ["cancel", "cancel"], ["rehne do", "cancel"],
-  ["haan ji, save kar do", "confirm"], ["nahi rehne do", "cancel"], ["mat karo", "cancel"],
+  ["haan ji, save kar do", "confirm"], ["हाँजी, save कर दीजिए।", "confirm"], ["haanji", "confirm"], ["nahi rehne do", "cancel"], ["mat karo", "cancel"],
   ["हाँ", "confirm"], ["हाँ जी, सेव कर दो", "confirm"], ["ठीक है", "confirm"], ["नहीं", "cancel"], ["रहने दो", "cancel"], ["रद्द करो", "cancel"], ["yes, save it", "confirm"], ["no", "cancel"],
   ["नहीं, 3 किलो", null], ["nahi, 3 kilo", null], ["haan aur ek Maggi bhi", null], ["do", null], ["kal ki sale", null],
 ];
@@ -356,6 +356,11 @@ for (const [text, n] of splits) {
   for (const [text, from, to, products] of cases) {
     const got = stockBought(plan(from, products), text, catalog);
     check(got.intent === to, `buying: "${text}" stays/becomes ${to}`, got.intent);
+  }
+  // Amounts said in words: the model once read "dus hazaar" as 20,000.
+  for (const [text, want] of [["Dus hazaar mein kya kharidun?", 10000], ["das hazaar", 10000], ["Sharma kal aath hazaar maang raha hai", 8000], ["dhai hazaar nikal sakta hoon?", 2500], ["aath hazaar paanch sau", 8500], ["2 lakh ka maal", 200000], ["10 hazaar mein kya lun", 10000], ["10000 mein kya kharidun?", null]] as [string, number | null][]) {
+    const got = spokenAmount(text);
+    check(got === want, `amount in words: "${text}" → ${want}`, String(got));
   }
   // The model sometimes adds a product to "what should I buy with ₹10,000": only products actually named stay.
   for (const [text, keep] of [["10000 mein kya kharidun?", false], ["what should I buy with 5000", false], ["cheeni khareedna hai", true], ["uska kitna lun?", true]] as [string, boolean][]) {

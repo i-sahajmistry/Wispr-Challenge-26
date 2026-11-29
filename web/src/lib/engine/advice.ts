@@ -13,6 +13,7 @@ import { basketBySupplier, droppedFrom, type Basket } from "./optimizer";
 import { planner } from "./plan";
 import { applyScenario } from "./scenario";
 import { getOfferCheck, getSimulation } from "./simulate";
+import { clockNow } from "@/lib/time";
 
 // The shop's decisions as the screens and the voice assistant ask for them: briefing, forecast, buying plan,
 // what-ifs, udhaar collections and credit limits. All computed here, in TypeScript, from the books: the engine
@@ -88,7 +89,7 @@ const r2 = (x: number) => Math.round(x * 100) / 100;
 const dayOffset = (from: string, to: string) => Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000));
 
 /** One look at the shop: the books, the 30-day demand, the best basket the cash allows, and the simulated cash with it. */
-async function look(now = new Date()) {
+async function look(now = clockNow()) {
   await requireHistory();
   const [shop, book] = await Promise.all([loadShop(now), loadCreditBook(now)]);
   const p = planner(shop);

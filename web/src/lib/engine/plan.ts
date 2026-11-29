@@ -1,5 +1,5 @@
 import "server-only";
-import { addDays } from "@/lib/time";
+import { addDays, clockNow } from "@/lib/time";
 import { projectCash, type CashInput, type CashProjection } from "./cashflow";
 import { cashInputFor, demandFor, loadShop, type Shop } from "./forecast";
 import { basketBySupplier, bestBasket, buildOptions, droppedFrom, idealBasket, type Basket } from "./optimizer";
@@ -73,6 +73,15 @@ export function planner(shop: Shop) {
       basket = solve(safe);
       cash = cashWith(basket);
     }
+    // Trimming a big budget can undershoot: a bigger budget never buys less than the safe budget does.
+    if (budget >= safe && basket.costPaise < safe) {
+      const atSafe = solve(safe);
+      const safeCash = cashWith(atSafe);
+      if (safeCash.lowest.paise >= floor && atSafe.valuePaise > basket.valuePaise) {
+        basket = atSafe;
+        cash = safeCash;
+      }
+    }
     return { asked, askedCash, basket, cash };
   }
 
@@ -94,7 +103,7 @@ export function planner(shop: Shop) {
 
 export const cashPoints = (cash: CashProjection) => cash.days.map((d) => ({ day: d.day, closingPaise: d.closingPaise, lowClosingPaise: d.lowClosingPaise, events: d.events }));
 
-export async function getPlan(askedPaise: number | null, now = new Date()) {
+export async function getPlan(askedPaise: number | null, now = clockNow()) {
   const shop: Shop = await loadShop(now);
   const p = planner(shop);
   const cashWith = (basket: Basket): CashProjection => projectCash(p.inputWith(basket));

@@ -8,7 +8,7 @@ import { getFixedCosts, getPayables } from "@/lib/engine/books";
 import { formatDate, formatRs, formatWhen } from "@/lib/format";
 import { getI18n } from "@/lib/i18n/server";
 import { getExpenseBreakdown, getRecentExpenses } from "@/lib/queries";
-import { istDate, istDayStart } from "@/lib/time";
+import { istDate, istDayStart, clockNow } from "@/lib/time";
 import { AddExpense, PayButton } from "./ExpenseForms";
 
 export const metadata: Metadata = { title: "Expenses · Dukaan CFO" };
@@ -28,7 +28,7 @@ export default function ExpensesPage() {
 async function Expenses() {
   await connection();
   const { t, locale } = await getI18n();
-  const now = new Date();
+  const now = clockNow();
   const today = istDate(now);
   const monthStart = `${today.slice(0, 7)}-01`;
   const [fixed, payables, breakdown, recent] = await Promise.all([

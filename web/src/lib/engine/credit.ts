@@ -1,7 +1,7 @@
 import "server-only";
 import { sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/lib/db";
-import { addDays, istDate } from "@/lib/time";
+import { addDays, istDate, clockNow } from "@/lib/time";
 
 // Udhaar risk, learned from how each customer has actually paid: the days between a credit and the
 // repayments that cleared it. Used for "who to chase", overdue flags and a safe credit limit per customer.
@@ -17,7 +17,7 @@ const HISTORY_DAYS = 90;
 export type CreditBook = Awaited<ReturnType<typeof loadCreditBook>>;
 
 /** Repayments are matched to the oldest open credit (first in, first out); the gaps are each customer's own payment lags. */
-export async function loadCreditBook(now = new Date()) {
+export async function loadCreditBook(now = clockNow()) {
   const today = istDate(now);
   const from = addDays(today, -HISTORY_DAYS);
   const [customers, ledger, [books]] = await Promise.all([

@@ -1,7 +1,7 @@
 import "server-only";
 import { sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/lib/db";
-import { addDays, istDate, istDayStart } from "@/lib/time";
+import { addDays, istDate, istDayStart, clockNow } from "@/lib/time";
 import { balancesAt, getFixedCosts, getPayables } from "./books";
 import { projectCash, type CashInput } from "./cashflow";
 import { backtest, forecastDemand, productSeries, type DemandForecast, type ProductHistory } from "./demand";
@@ -21,7 +21,7 @@ const n = (v: unknown) => Number(v ?? 0);
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
 /** Everything the forecasts and the purchase plan need, read once. */
-export async function loadShop(now = new Date()) {
+export async function loadShop(now = clockNow()) {
   const today = istDate(now);
   // History starts at the shop's first sale: days before it were "not open yet", not "no demand".
   const firstStocked = new Map((await rows<{ product_id: string; day: string }>(sql`select product_id, to_char(min(created_at) at time zone 'Asia/Kolkata', 'YYYY-MM-DD') as day from inventory_movements group by 1`)).map((r) => [r.product_id, r.day]));
@@ -199,7 +199,7 @@ export function cashInputFor(shop: Shop, demand: DemandForecast, horizon: number
   };
 }
 
-export async function getForecast(horizon = 7, now = new Date()) {
+export async function getForecast(horizon = 7, now = clockNow()) {
   const shop = await loadShop(now);
   const demand = demandFor(shop, horizon);
   const cash = projectCash(cashInputFor(shop, demand, horizon));

@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { bigint, boolean, date, index, integer, jsonb, numeric, pgEnum, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { clockNow } from "../time";
 
 // Dukaan CFO database (single demo store). Conventions:
 // - Money is integer paise (bigint, number mode: exact up to ₹90 trillion).
@@ -13,7 +14,7 @@ import { bigint, boolean, date, index, integer, jsonb, numeric, pgEnum, pgTable,
 
 const money = (name: string) => bigint(name, { mode: "number" });
 const qty = (name: string) => numeric(name, { precision: 12, scale: 3, mode: "number" });
-const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow().$defaultFn(clockNow);
 const id = () => uuid("id").primaryKey().defaultRandom();
 
 export const unitEnum = pgEnum("unit", ["kg", "litre", "packet", "piece", "bottle", "dozen"]);
@@ -84,7 +85,7 @@ export const products = pgTable(
     essential: boolean("essential").notNull().default(false),
     isActive: boolean("is_active").notNull().default(true),
     createdAt: createdAt(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$defaultFn(clockNow),
   },
   (t) => [index("products_name_idx").on(t.name)],
 );

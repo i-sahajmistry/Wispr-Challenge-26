@@ -8,6 +8,7 @@ import { formatINR } from "@/lib/format";
 import { getCustomers } from "@/lib/queries";
 import CustomerList from "./CustomerList";
 import { AddCustomer } from "./CustomerForms";
+import { clockNow } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Customer Udhar · Dukaan CFO" };
 
@@ -44,7 +45,7 @@ async function Customers() {
         <StatCard icon={<UsersIcon size={30} />} tone="blue" label={t("Regular Customers")} value={String(customers.length)} note={t("in your ledger")} />
       </section>
       <AddCustomer />
-      <CustomerList customers={customers} now={new Date().toISOString()} />
+      <CustomerList customers={customers} now={clockNow().toISOString()} />
     </>
   );
 }

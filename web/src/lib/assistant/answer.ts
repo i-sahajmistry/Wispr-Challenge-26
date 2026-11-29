@@ -18,7 +18,7 @@ import { inr } from "@/lib/engine/fmt";
 import { stockHealth } from "@/lib/inventory";
 import { attempt, getBriefing, getCollections, getForecast, getPlan, runWhatIf, type Scenario, type WhatIf } from "@/lib/engine/advice";
 import { getSupplierOptions } from "@/lib/engine/advice";
-import { addDays, istDate, istDayStart } from "@/lib/time";
+import { addDays, istDate, istDayStart, clockNow } from "@/lib/time";
 import type { Intent, Period } from "./intent";
 import { resolve, type Catalog, type CatalogEntry } from "./resolve";
 
@@ -344,7 +344,7 @@ async function pendingUdhar(intent: Intent): Promise<AssistantReply> {
   if (!customers.length) return { reply: pick(lang, "किसी का उधार बाकी नहीं है।", "Nobody owes you anything right now.") };
   const total = customers.reduce((s, c) => s + c.balancePaise, 0);
   const top = customers.slice(0, 3).map((c) => `${c.name} ${rs(c.balancePaise)}`);
-  const overdue = (c: (typeof customers)[number]) => Date.now() - (c.lastPayment ? Date.parse(c.lastPayment) : 0) > 30 * 86_400_000;
+  const overdue = (c: (typeof customers)[number]) => clockNow().getTime() - (c.lastPayment ? Date.parse(c.lastPayment) : 0) > 30 * 86_400_000;
   return {
     reply: pick(lang, `कुल ${rs(total)} उधार बाकी है, ${customers.length} लोगों से। सबसे ज़्यादा: ${top.join(", ")}।`, `${rs(total)} in credit is pending from ${customers.length} customers. The biggest: ${top.join(", ")}.`),
     card: {
@@ -498,7 +498,7 @@ async function whatIfAnswer(intent: Intent): Promise<AssistantReply> {
   if (intent.scenario === "scheme") {
     const sups = await getSupplierOptions(), sup = Math.max(0, sups.findIndex((s) => intent.supplier && s.name.toLowerCase().includes(intent.supplier.toLowerCase().split(" ")[0])));
     action = { type: "scheme", sup, spend: amount, disc: (intent.percent ?? 10) / 100 }; href = `/simulate?s=scheme&sup=${sup}&spend=${amount}&disc=${intent.percent ?? 10}`;
-  } else if (intent.scenario === "supplier_demand") { action = { type: "supplier_demand", amount, day: 1, delay_days: 10, customer: intent.customer ?? undefined, supplier: intent.supplier ?? undefined }; href = `/simulate?s=shock&amount=${amount}`; }
+  } else if (intent.scenario === "supplier_demand") { action = { type: "supplier_demand", amount, day: 1, delay_days: 10, customer: intent.customer ?? undefined, supplier: intent.supplier ?? undefined }; href = `/simulate?s=shock&amount=${amount}${intent.customer ? `&late=${encodeURIComponent(intent.customer)}` : ""}${intent.supplier ? `&from=${encodeURIComponent(intent.supplier)}` : ""}`; }
   else { action = { type: "withdraw", amount }; href = `/simulate?s=withdraw&amount=${amount}`; }
   const r = await attempt(runWhatIf(action));
   if (!r.ok) return offline(lang, r.error);
@@ -753,7 +753,7 @@ async function remindCustomer(intent: Intent, catalog: Catalog): Promise<Assista
   };
 }
 
-export async function answer(intent: Intent, catalog: Catalog, now = new Date()): Promise<AssistantReply> {
+export async function answer(intent: Intent, catalog: Catalog, now = clockNow()): Promise<AssistantReply> {
   const lang = intent.language;
   switch (intent.intent) {
     case "sales_summary":

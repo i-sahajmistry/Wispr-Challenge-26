@@ -3,7 +3,7 @@ import { projectCash, type CashInput, type CashProjection } from "./cashflow";
 import { loadShop } from "./forecast";
 import { droppedFrom, type Basket } from "./optimizer";
 import { cashPoints, planner } from "./plan";
-import { addDays } from "@/lib/time";
+import { addDays, clockNow } from "@/lib/time";
 import { cashInputFor } from "./forecast";
 import { applyScenario, collectionCalls, offerValue, verdictOf, withCalls, withOffer, type Scenario } from "./scenario";
 
@@ -11,7 +11,7 @@ import { applyScenario, collectionCalls, offerValue, verdictOf, withCalls, withO
 // cash projection with and without the surprise; Recover then finds whom to call for udhaar and
 // re-plans the purchase so the cushion holds.
 
-export async function getSimulation(budgetPaise: number | null, scenario: Scenario, recover: boolean, now = new Date()) {
+export async function getSimulation(budgetPaise: number | null, scenario: Scenario, recover: boolean, now = clockNow()) {
   const shop = await loadShop(now);
   const p = planner(shop);
   const ids = shop.customers.map((c) => c.id);
@@ -123,7 +123,7 @@ const OFFER_STEP = 50_000; // partial orders in ₹500 steps
  * up cash. Checked against the cash forecast; if the full offer is too much, the largest part that
  * keeps the cushion is suggested.
  */
-export async function getOfferCheck(supplierName: string | null, listPaise: number, discountPct: number, now = new Date()) {
+export async function getOfferCheck(supplierName: string | null, listPaise: number, discountPct: number, now = clockNow()) {
   const shop = await loadShop(now);
   const p = planner(shop);
   const supplier = supplierName ? shop.history.find((h) => h.supplier && h.supplier.name === supplierName)?.supplier ?? null : null;

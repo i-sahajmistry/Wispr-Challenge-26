@@ -9,7 +9,7 @@ import { formatQty, formatRs } from "@/lib/format";
 import { getI18n } from "@/lib/i18n/server";
 import { stockHealth } from "@/lib/inventory";
 import { getCustomers, getExpenseBreakdown, getInventory, getTopProducts } from "@/lib/queries";
-import { istDate, istRange } from "@/lib/time";
+import { istDate, istRange, clockNow } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Reports · Dukaan CFO" };
 
@@ -30,7 +30,7 @@ async function Reports({ searchParams }: { searchParams: PageProps<"/reports">["
   const { t, locale } = await getI18n();
   const sp = await searchParams;
   const period: Period = sp.p === "today" || sp.p === "week" ? sp.p : "month";
-  const now = new Date();
+  const now = clockNow();
   const today = istDate(now);
   const { start, end } = istRange(period, now);
   const from = istDate(start);

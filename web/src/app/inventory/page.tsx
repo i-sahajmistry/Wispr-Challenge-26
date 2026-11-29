@@ -10,6 +10,7 @@ import { stockHealth } from "@/lib/inventory";
 import { getInventory, getSuppliers } from "@/lib/queries";
 import { getStarters } from "@/app/setup/starters";
 import InventoryList from "./InventoryList";
+import { clockNow } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Inventory · Dukaan CFO" };
 
@@ -37,7 +38,7 @@ export default function InventoryPage({ searchParams }: PageProps<"/inventory">)
 async function Inventory({ searchParams }: { searchParams: PageProps<"/inventory">["searchParams"] }) {
   await connection();
   const [{ t }, items, suppliers, params] = await Promise.all([getI18n(), getInventory(), getSuppliers(), searchParams]);
-  const now = new Date();
+  const now = clockNow();
   const health = items.map((p) => ({ p, h: stockHealth(p, now.getTime()) }));
   const valuePaise = items.reduce((s, p) => s + Math.round(p.quantity * p.purchasePricePaise), 0);
   const reorder = health.filter(({ h }) => h.state === "low" || h.state === "out");

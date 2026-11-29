@@ -33,7 +33,9 @@ async function Simulator({ searchParams }: { searchParams: PageProps<"/simulate"
   const kind = str(sp.s);
   const suppliers = await getSupplierOptions();
   let action: Scenario | null = null;
-  if (kind === "shock") action = { type: "supplier_demand", amount: num(sp.amount, 8000), day: 1, delay_days: num(sp.delay, 10) };
+  const late = str(sp.late).trim().slice(0, 60);
+  const from = str(sp.from).trim().slice(0, 60);
+  if (kind === "shock") action = { type: "supplier_demand", amount: num(sp.amount, 8000), day: 1, delay_days: num(sp.delay, 10), ...(late ? { customer: late } : {}), ...(from ? { supplier: from } : {}) };
   if (kind === "scheme") action = { type: "scheme", sup: Math.max(0, Math.min(suppliers.length - 1, Math.round(Number(str(sp.sup)) || 0))), spend: num(sp.spend, 20000), disc: num(sp.disc, 10) / 100 };
   if (kind === "withdraw") action = { type: "withdraw", amount: num(sp.amount, 15000) };
   const r = action ? await attempt(runWhatIf(action)) : null;
@@ -49,6 +51,8 @@ async function Simulator({ searchParams }: { searchParams: PageProps<"/simulate"
             <input type="hidden" name="s" value="shock" />
             <label className="text-sm font-semibold">{t("Amount needed tomorrow (₹)")}<input name="amount" type="number" defaultValue={kind === "shock" ? num(sp.amount, 8000) : 8000} className={field} /></label>
             <label className="text-sm font-semibold">{t("Customer payments late by (days)")}<input name="delay" type="number" defaultValue={kind === "shock" ? num(sp.delay, 10) : 10} className={field} /></label>
+            {kind === "shock" && late && <input type="hidden" name="late" value={late} />}
+            {kind === "shock" && from && <input type="hidden" name="from" value={from} />}
             <button className={btn}>{t("Check it and give a recovery plan")}</button>
           </form>
         </Card>

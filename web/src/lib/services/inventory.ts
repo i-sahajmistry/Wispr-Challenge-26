@@ -2,6 +2,7 @@ import { and, eq, ne, sql } from "drizzle-orm";
 import { schema, type Executor, type Tx } from "@/lib/db";
 import { roundQty } from "@/lib/money";
 import { ServiceError, assertPositivePaise, assertPositiveQty } from "@/lib/services/errors";
+import { clockNow } from "@/lib/time";
 
 const { products, inventoryMovements } = schema;
 type Unit = (typeof schema.unitEnum.enumValues)[number];
@@ -78,7 +79,7 @@ export async function moveStock(
   const change = roundQty(m.change);
   const [row] = await tx
     .update(products)
-    .set({ quantity: sql`${products.quantity} + ${change}`, updatedAt: m.at ?? new Date() })
+    .set({ quantity: sql`${products.quantity} + ${change}`, updatedAt: m.at ?? clockNow() })
     .where(eq(products.id, m.productId))
     .returning({ quantity: products.quantity, name: products.name, unit: products.unit });
   if (!row) throw new ServiceError("not_found", "Product not found.");
@@ -143,7 +144,7 @@ export type ProductChanges = {
  * price and cost it was made at, so earlier profit doesn't change.
  */
 export async function updateProduct(ex: Executor, productId: string, changes: ProductChanges) {
-  const set: Partial<typeof products.$inferInsert> = { updatedAt: new Date() };
+  const set: Partial<typeof products.$inferInsert> = { updatedAt: clockNow() };
   if (changes.name !== undefined) {
     const name = changes.name.trim();
     if (!name) throw new ServiceError("invalid", "Product name is required.");
@@ -177,7 +178,7 @@ export async function updateProduct(ex: Executor, productId: string, changes: Pr
 export async function removeProduct(ex: Executor, productId: string) {
   const [row] = await ex
     .update(products)
-    .set({ isActive: false, updatedAt: new Date() })
+    .set({ isActive: false, updatedAt: clockNow() })
     .where(and(eq(products.id, productId), eq(products.isActive, true)))
     .returning({ name: products.name });
   if (!row) throw new ServiceError("not_found", "Product not found.");

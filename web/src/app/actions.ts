@@ -20,6 +20,7 @@ import { createShop, type OnboardInput } from "@/lib/services/onboarding";
 import { recordPurchase } from "@/lib/services/purchases";
 import { recordCounterSale } from "@/lib/services/sales";
 import { normalizeMobile } from "@/lib/phone";
+import { clockNow } from "@/lib/time";
 
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -115,7 +116,7 @@ export async function setPriceAction(input: { productId: string; sellRupees: num
     if (!(input.sellRupees > 0) || !(input.buyRupees > 0)) throw new ServiceError("invalid", "Prices must be more than zero.");
     await db
       .update(schema.products)
-      .set({ sellingPricePaise: paise(input.sellRupees), purchasePricePaise: paise(input.buyRupees), updatedAt: new Date() })
+      .set({ sellingPricePaise: paise(input.sellRupees), purchasePricePaise: paise(input.buyRupees), updatedAt: clockNow() })
       .where(eq(schema.products.id, input.productId));
     return {};
   });

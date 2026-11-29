@@ -5,6 +5,7 @@ import { normalizeMobile } from "@/lib/phone";
 import { addCustomer, getCustomerBalance } from "@/lib/services/customers";
 import { ServiceError, assertPositiveQty } from "@/lib/services/errors";
 import { moveStock } from "@/lib/services/inventory";
+import { clockNow } from "@/lib/time";
 
 const { sales, saleItems, products, customers, customerLedger, inventoryMovements } = schema;
 
@@ -171,7 +172,7 @@ export async function cancelSale(ex: Executor, saleId: string) {
     for (const m of moves) {
       await tx
         .update(products)
-        .set({ quantity: sql`${products.quantity} - ${m.change}`, updatedAt: new Date() })
+        .set({ quantity: sql`${products.quantity} - ${m.change}`, updatedAt: clockNow() })
         .where(eq(products.id, m.productId));
     }
     await tx.delete(inventoryMovements).where(and(eq(inventoryMovements.reason, "sale"), eq(inventoryMovements.referenceId, saleId)));

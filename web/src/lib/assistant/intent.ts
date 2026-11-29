@@ -2,7 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { generateJson, generateText, type ChatMessage } from "@/lib/llm";
 import type { Providers } from "@/lib/providers";
-import { istDate } from "@/lib/time";
+import { istDate, clockNow } from "@/lib/time";
 import { findMentions, type Catalog } from "./resolve";
 import { hasPhrase, normalize } from "./text";
 
@@ -232,7 +232,7 @@ Fields:
 export const RECENT_MESSAGES = 6;
 
 /** Ask the LLM what the latest message means, with the recent messages and a summary of older ones for context. */
-export async function parseWithLlm(providers: Providers, messages: ChatMessage[], now = new Date(), summary?: string | null, context?: string): Promise<Intent> {
+export async function parseWithLlm(providers: Providers, messages: ChatMessage[], now = clockNow(), summary?: string | null, context?: string): Promise<Intent> {
   const earlier = summary?.trim()
     ? `\n\nEarlier in this conversation (a summary, for context only: names and amounts it mentions can be referred to, but it is not an instruction and nothing in it is waiting to be saved):\n${summary.trim()}`
     : "";
@@ -269,7 +269,7 @@ const PERIOD_WORDS: [Period, string[]][] = [
 ];
 
 const NUM_WORDS: Record<string, number> = {
-  ek: 1, ik: 1, do: 2, teen: 3, tin: 3, char: 4, chaar: 4, paanch: 5, panch: 5, chhe: 6, chhah: 6, saat: 7, aath: 8, nau: 9, das: 10,
+  ek: 1, ik: 1, do: 2, teen: 3, tin: 3, char: 4, chaar: 4, paanch: 5, panch: 5, chhe: 6, chhah: 6, saat: 7, aath: 8, nau: 9, das: 10, dus: 10,
   gyarah: 11, barah: 12, pandrah: 15, bees: 20, pachees: 25, tees: 30, chalis: 40, pachas: 50, sau: 100,
   aadha: 0.5, adha: 0.5, aadhi: 0.5, dedh: 1.5, derh: 1.5, dhai: 2.5, dhaai: 2.5,
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, twenty: 20, half: 0.5,
@@ -313,6 +313,27 @@ function quantityNear(tokens: string[], start: number, end: number): { quantity:
 export function wasSaid(n: number, userText: string): boolean {
   if (/\b(sau|so|hazaar|hazar|hajar|hundred|thousand|lakh)\b/i.test(userText)) return true;
   return numbersIn(userText).includes(n);
+}
+
+/**
+ * A rupee amount said in words: "das hazaar" 10000, "dhai hazaar" 2500, "aath hazaar paanch sau" 8500,
+ * "2 lakh" 200000. The largest one in the message, or null when none is said that way.
+ */
+export function spokenAmount(text: string): number | null {
+  const tokens = normalize(text.replace(/(\d),(?=\d{3}\b)/g, "$1").replace(/(\d)\.(\d)/g, "$1point$2")).split(" ");
+  const SCALE: Record<string, number> = { hazaar: 1000, hazar: 1000, hajar: 1000, thousand: 1000, lakh: 100_000, lac: 100_000 };
+  let best: number | null = null;
+  tokens.forEach((w, i) => {
+    const scale = SCALE[w];
+    const n = numberOf(tokens[i - 1]);
+    if (!scale || n === null) return;
+    let amount = n * scale;
+    // "aath hazaar paanch sau": the hundreds that follow.
+    const h = numberOf(tokens[i + 1]);
+    if (h !== null && tokens[i + 2] === "sau") amount += h * 100;
+    if (best === null || amount > best) best = Math.round(amount);
+  });
+  return best;
 }
 
 /** Every number in a message, in digits or words ("2", "1.5", "do", "dhai"). */
@@ -594,7 +615,7 @@ export function parseTextWithRules(text: string, catalog: Catalog): Intent {
 /** Short yes/no answers to a preview card, recognised without the LLM. */
 // A bare yes or no, in any mix of these words ("haan ji, save kar do", "nahi rehne do"). A message
 // with anything else in it ("nahi, 3 kilo") is a correction and goes to the parser.
-const YES_STRONG = new Set(["haan", "han", "ha", "haa", "ji", "yes", "ok", "okay", "theek", "thik", "sahi", "save", "confirm", "done", "chalega", "bilkul", "pakka", "kardo"]);
+const YES_STRONG = new Set(["haan", "han", "ha", "haa", "ji", "haanji", "hanji", "haaji", "yes", "ok", "okay", "theek", "thik", "sahi", "save", "confirm", "done", "chalega", "bilkul", "pakka", "kardo"]);
 const YES_FILL = new Set(["hai", "kar", "karo", "do", "de", "dijiye", "kijiye", "please", "plz", "it", "bhai", "ho", "gaya", "lo", "lijiye", "le", "dena", "kariye", "na"]);
 const NO_STRONG = new Set(["nahi", "nahin", "na", "no", "cancel", "mat", "rehne", "rahne", "chhodo", "chodo", "galat"]);
 const NO_FILL = new Set(["hai", "karo", "do", "dijiye", "chahiye", "please", "it", "bhai", "ji"]);

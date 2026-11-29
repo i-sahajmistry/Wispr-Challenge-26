@@ -1,7 +1,7 @@
 import "server-only";
 import { sql, type SQL } from "drizzle-orm";
 import { getDb, type Executor } from "@/lib/db";
-import { addDays, istDate, istDayStart } from "@/lib/time";
+import { addDays, istDate, istDayStart, clockNow } from "@/lib/time";
 
 // Read-only queries shared by the pages and (in Stage 2) the assistant's answers.
 // All numbers come from stored records; money stays in paise until it is displayed.
@@ -89,7 +89,7 @@ export function dayRange(day: string) {
 }
 
 /** Today's summary plus sales up to the same time yesterday, for a fair "vs yesterday". */
-export async function getTodayOverview(now = new Date()) {
+export async function getTodayOverview(now = clockNow()) {
   const today = istDate(now);
   const { start, end } = dayRange(today);
   const summary = await getPeriodSummary(start, end);
@@ -268,7 +268,7 @@ export async function getCustomerLedger(customerId: string) {
 }
 
 /** Daily sales for the last `days` days (India dates), zero-filled. */
-export async function getDailySales(days = 30, now = new Date()) {
+export async function getDailySales(days = 30, now = clockNow()) {
   const today = istDate(now);
   const first = addDays(today, -(days - 1));
   const r = await rows<Record<string, string>>(sql`
@@ -393,7 +393,7 @@ export type SupplierBalanceRow = { id: string; name: string; phone: string | nul
 const OWED_SQL = sql`p.total_paise - p.paid_paise - coalesce((select sum(amount_paise) from supplier_payments x where x.purchase_id = p.id), 0)`;
 
 /** Every supplier with what the shop owes them, how much is overdue, and any advance paid. */
-export async function getSupplierBalances(now = new Date()): Promise<SupplierBalanceRow[]> {
+export async function getSupplierBalances(now = clockNow()): Promise<SupplierBalanceRow[]> {
   const today = istDate(now);
   const r = await rows<Record<string, string | null>>(sql`
     select s.id, s.name, s.phone, s.credit_days,
@@ -421,7 +421,7 @@ export type SupplierEntry =
   | { kind: "payment"; id: string; at: string; amountPaise: number; method: string; advancePaise: number; note: string | null };
 
 /** One supplier's account: deliveries and payments, newest first. A payment split across bills shows once. */
-export async function getSupplierAccount(supplierId: string, now = new Date()) {
+export async function getSupplierAccount(supplierId: string, now = clockNow()) {
   const [supplier] = await rows<Record<string, string | null>>(sql`select id, name, phone, credit_days from suppliers where id = ${supplierId}`);
   if (!supplier) return null;
   const [deliveries, payments] = await Promise.all([

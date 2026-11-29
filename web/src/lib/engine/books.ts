@@ -2,7 +2,7 @@ import "server-only";
 import { sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { getPeriodSummary } from "@/lib/queries";
-import { addDays, istDate, istDayStart } from "@/lib/time";
+import { addDays, istDate, istDayStart, clockNow } from "@/lib/time";
 import { FLOWS_SQL } from "./flows";
 import { buildMoneyPanel, buildPnl, type Account, type FixedCost, type FlowKind, type FlowRow } from "./profit";
 
@@ -44,7 +44,7 @@ export async function getFixedCosts(): Promise<(FixedCost & { id: string; nextDu
  * Profit and money for the days [from, to] (India dates, inclusive). Revenue counts udhaar
  * sales; money counts only what was actually received or paid.
  */
-export async function getPeriodBooks(from: string, to: string, now = new Date()) {
+export async function getPeriodBooks(from: string, to: string, now = clockNow()) {
   const start = istDayStart(from);
   const end = new Date(Math.min(istDayStart(addDays(to, 1)).getTime(), now.getTime() + 1));
   const [summary, fixed, opening, flows, [spent]] = await Promise.all([
@@ -82,7 +82,7 @@ export async function getPeriodBooks(from: string, to: string, now = new Date())
 export type PeriodBooks = Awaited<ReturnType<typeof getPeriodBooks>>;
 
 /** What the shop owes suppliers: each open bill with its due date, by supplier. */
-export async function getPayables(now = new Date()) {
+export async function getPayables(now = clockNow()) {
   const today = istDate(now);
   const bills = await rows<{ id: string; supplier_id: string; supplier: string; created_at: Date; due_on: string | null; owed: string }>(sql`
     select p.id, p.supplier_id, s.name as supplier, p.created_at, p.due_on::text,
@@ -103,7 +103,7 @@ export async function getPayables(now = new Date()) {
  * Where the shop stands now: money in the drawer and bank, what customers owe, what is owed to
  * suppliers, and what falls due in the next `days` days.
  */
-export async function getCashPosition(now = new Date(), days = 7) {
+export async function getCashPosition(now = clockNow(), days = 7) {
   const today = istDate(now);
   const horizon = addDays(today, days);
   const [balances, payables, fixed, [udhaar]] = await Promise.all([

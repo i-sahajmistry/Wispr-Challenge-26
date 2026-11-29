@@ -8,7 +8,7 @@ import { getCashPosition } from "@/lib/engine/books";
 import { formatDate, formatINR, formatQty, formatRs, formatWeekday } from "@/lib/format";
 import { getI18n } from "@/lib/i18n/server";
 import { getCustomers, getRestockBySupplier, getTodayOverview } from "@/lib/queries";
-import { istDate } from "@/lib/time";
+import { istDate, clockNow } from "@/lib/time";
 import CloseDay from "./CloseDay";
 
 export const metadata: Metadata = { title: "My Day · Dukaan CFO" };
@@ -39,7 +39,7 @@ export default function DayPage() {
 async function Day() {
   await connection();
   const { t, locale } = await getI18n();
-  const now = new Date();
+  const now = clockNow();
   const today = istDate(now);
   const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
   const [overview, cash, restock, customers] = await Promise.all([getTodayOverview(now), getCashPosition(now), getRestockBySupplier(), getCustomers()]);

@@ -3,7 +3,7 @@ import { getCashPosition } from "@/lib/engine/books";
 import { generateText, type ChatMessage } from "@/lib/llm";
 import type { Providers } from "@/lib/providers";
 import { getCustomers, getExpenseBreakdown, getInventory, getRecentExpenses } from "@/lib/queries";
-import { istDate, istRange } from "@/lib/time";
+import { istDate, istRange, clockNow } from "@/lib/time";
 
 // The shop's own numbers, handed to the language model so it can make informed suggestions
 // (what to put on a bill, what to restock, who to remind) instead of guessing. Read-only, compact,
@@ -12,7 +12,7 @@ import { istDate, istRange } from "@/lib/time";
 const rs = (paise: number) => `₹${Math.round(paise / 100).toLocaleString("en-IN")}`;
 const rsExact = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
-export async function shopContext(now = new Date()): Promise<string> {
+export async function shopContext(now = clockNow()): Promise<string> {
   try {
     const month = istRange("month", now);
     const [inventory, customers, spent, recent, cash] = await Promise.all([getInventory(), getCustomers(), getExpenseBreakdown(month.start, month.end), getRecentExpenses(6), getCashPosition(now)]);

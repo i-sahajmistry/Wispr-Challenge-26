@@ -3,6 +3,7 @@ import { schema, type Executor } from "@/lib/db";
 import { roundQty } from "@/lib/money";
 import { openBills } from "@/lib/services/cash";
 import { ServiceError } from "@/lib/services/errors";
+import { clockNow } from "@/lib/time";
 
 // The supplier's side of the khata: what the shop owes on deliveries, money paid ahead
 // (advance), and taking back a payment or a delivery entered by mistake.
@@ -87,7 +88,7 @@ export async function cancelPurchase(ex: Executor, purchaseId: string) {
       }
     }
     for (const m of moves) {
-      await tx.update(products).set({ quantity: sql`${products.quantity} - ${m.change}`, updatedAt: new Date() }).where(eq(products.id, m.productId));
+      await tx.update(products).set({ quantity: sql`${products.quantity} - ${m.change}`, updatedAt: clockNow() }).where(eq(products.id, m.productId));
     }
     await tx.delete(inventoryMovements).where(and(eq(inventoryMovements.reason, "purchase"), eq(inventoryMovements.referenceId, purchaseId)));
     const kept = await tx.update(supplierPayments).set({ purchaseId: null }).where(eq(supplierPayments.purchaseId, purchaseId)).returning({ amount: supplierPayments.amountPaise });

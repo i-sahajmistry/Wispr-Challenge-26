@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { answer, pick, type Lang } from "@/lib/assistant/answer";
 import { WRITE_INTENTS, decidePending, draftEntry, pendingIntent, savePending } from "@/lib/assistant/entries";
-import { RECENT_MESSAGES, parseTextWithRules, parseWithLlm, quickAnswer, soundsLikeYes, summarizeConversation, type Intent } from "@/lib/assistant/intent";
+import { RECENT_MESSAGES, parseTextWithRules, parseWithLlm, quickAnswer, soundsLikeYes, spokenAmount, summarizeConversation, type Intent } from "@/lib/assistant/intent";
 import { adviseFromData, shopContext } from "@/lib/assistant/context";
 import { findMentions, loadCatalog } from "@/lib/assistant/resolve";
 import { splitOperations } from "@/lib/assistant/compound";
@@ -11,6 +11,7 @@ import { MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS } from "@/lib/limits";
 import { KEY_REJECTED_MESSAGE, isKeyRejected, isLlmRateLimited } from "@/lib/llm";
 import { providersFor } from "@/lib/providers";
 import { rateLimit, tooManyRequests } from "@/lib/rateLimit";
+import { clockNow } from "@/lib/time";
 
 // The shop assistant: understand the latest message (LLM, or keywords without one), then answer it
 // from the shop's records, or turn it into an entry preview that is saved only after "yes".
@@ -114,7 +115,7 @@ export async function POST(request: Request) {
   let parser: "llm" | "rules" = "rules";
   if (providers.llm !== "demo") {
     try {
-      intent = await parseWithLlm(providers, messages, new Date(), summary, context);
+      intent = await parseWithLlm(providers, messages, clockNow(), summary, context);
       parser = "llm";
     } catch (error) {
       if (isKeyRejected(error)) return json({ error: KEY_REJECTED_MESSAGE }, { status: 401 });
@@ -144,7 +145,12 @@ export async function POST(request: Request) {
     const person = findMentions(last.content, catalog.customers).find((m) => !sups.some((k) => k.includes(m.key) || m.key.includes(k)));
     if (person) intent = { ...intent, customer: person.key }; // the words said: "Mohan" may be two customers
   }
-  intent = namedProductsOnly(intent, last.content, catalog); // "10000 mein kya kharidun?" is the whole basket, whatever product the model added
+  intent = namedProductsOnly(intent, last.content, catalog);
+  // "das hazaar mein kya kharidun?": an amount said in words wins over the model's reading of it.
+  if (["purchase_plan", "restock_suggestions", "what_if", "safe_withdrawal"].includes(intent.intent)) {
+    const said = spokenAmount(last.content);
+    if (said !== null && said !== intent.amount_rupees) intent = { ...intent, amount_rupees: said };
+  } // "10000 mein kya kharidun?" is the whole basket, whatever product the model added
   if (WRITE_INTENTS.has(intent.intent)) {
     const userText = messages.filter((m) => m.role === "user").map((m) => m.content).join(" \n ");
     intent = verifyEntry(intent, last.content, userText, catalog);

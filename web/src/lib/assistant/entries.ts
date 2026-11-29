@@ -13,7 +13,7 @@ import { recordCashEntry, recordSupplierPayment } from "@/lib/services/cash";
 import { recordPurchase } from "@/lib/services/purchases";
 import { cancelPurchase, removeSupplierPayment, supplierBalance } from "@/lib/services/suppliers";
 import { moneyIn } from "@/lib/payCheck";
-import { addDays, istDate, istDayStart, istRange } from "@/lib/time";
+import { addDays, istDate, istDayStart, istRange, clockNow } from "@/lib/time";
 import { cancelSale, priceBill, recordSale } from "@/lib/services/sales";
 import { pick, qty, rs, spoken, type AssistantReply, type Card, type Lang, type Option } from "./answer";
 import { EXPENSE_CATEGORIES, type ExpenseCategory, type Intent, type IntentName, type Item } from "./intent";
@@ -384,7 +384,7 @@ async function draftWithdrawal(intent: Intent): Promise<Draft> {
   if (!intent.amount_rupees) return { reply: { reply: pick(lang, "कितने रुपये निकाले?", "How much did you take out?") } };
   const amountPaise = paise(intent.amount_rupees);
   const account = intent.payment_method === "upi" ? "bank" : "cash";
-  const pos = await getCashPosition(new Date(), 7);
+  const pos = await getCashPosition(clockNow(), 7);
   const have = account === "bank" ? pos.bankPaise : pos.cashPaise;
   const where = account === "bank" ? pick(lang, "बैंक", "the bank") : pick(lang, "गल्ले", "the drawer");
   const over = amountPaise > have ? pick(lang, ` ध्यान दीजिए: ${where} में अभी सिर्फ़ ${inr(Math.max(have, 0))} है।`, ` Note: ${where} holds only ${inr(Math.max(have, 0))}.`) : "";
@@ -635,7 +635,7 @@ async function draftStockIn(intent: Intent, catalog: Catalog, text: string): Pro
   const list = lines.map((l) => `${qty(lang, l.quantity, l.unit)} ${spoken(l.name)}`).join(", ");
   const from = action.supplierName ? pick(lang, `, ${action.supplierName} से`, ` from ${action.supplierName}`) : "";
   const credit = dueInDays ?? main?.creditDays ?? 0;
-  const due = new Date(Date.now() + credit * 86_400_000).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+  const due = new Date(clockNow().getTime() + credit * 86_400_000).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
   const payText =
     paidPaise == null || (paidPaise === 0 && dueInDays != null)
       ? credit > 0
@@ -1501,14 +1501,14 @@ export async function decidePending(id: string, decision: "confirm" | "cancel", 
       const lang = action.lang ?? fallbackLang;
       if (row.status === "confirmed") return { status: "confirmed" as const, reply: pick(lang, "यह पहले ही सेव हो चुका है।", "This was already saved.") };
       if (row.status === "cancelled") return { status: "cancelled" as const, reply: pick(lang, "यह एंट्री रद्द हो चुकी थी। दोबारा बोलिए।", "This entry was cancelled. Please say it again.") };
-      if (decision === "cancel" || Date.now() - row.createdAt.getTime() > EXPIRES_MS) {
+      if (decision === "cancel" || clockNow().getTime() - row.createdAt.getTime() > EXPIRES_MS) {
         await tx.update(schema.pendingActions).set({ status: "cancelled" }).where(eq(schema.pendingActions.id, id));
         return decision === "cancel"
           ? { status: "cancelled" as const, reply: pick(lang, "ठीक है, कुछ सेव नहीं किया।", "Okay, nothing was saved.") }
           : { status: "cancelled" as const, reply: pick(lang, "यह एंट्री पुरानी हो गई थी, इसलिए सेव नहीं की। दोबारा बोलिए।", "That entry was too old, so I didn't save it. Please say it again.") };
       }
       const { resultId, reply, revert } = await execute(tx, action);
-      await tx.update(schema.pendingActions).set({ status: "confirmed", resultId, executedAt: new Date() }).where(eq(schema.pendingActions.id, id));
+      await tx.update(schema.pendingActions).set({ status: "confirmed", resultId, executedAt: clockNow() }).where(eq(schema.pendingActions.id, id));
       // The way back waits like any preview (and expires like one), behind the "Undo" button.
       const undo = revert ? (await tx.insert(schema.pendingActions).values({ intent: revert.type, payload: revert }).returning({ id: schema.pendingActions.id }))[0] : undefined;
       const next = action.then?.trim();

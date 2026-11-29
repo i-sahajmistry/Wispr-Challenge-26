@@ -24,7 +24,7 @@ import {
   type SupplierKey,
 } from "./seed-data";
 import { lineTotalPaise, roundQty } from "../money";
-import { addDays, addMonths, istAt, istDate } from "../time";
+import { addDays, addMonths, istAt, istDate, clockNow } from "../time";
 
 /**
  * Three months of believable history for the demo shop, from 1 Sep 2026 up to now.
@@ -38,7 +38,7 @@ const RANDOM_SEED = 2026;
 export async function seedIfEmpty(db: DB): Promise<boolean> {
   const [{ n }] = await db.select({ n: count() }).from(schema.stores);
   if (n > 0) return false;
-  return (await seedDatabase(db, new Date(), { onlyIfEmpty: true })) !== null;
+  return (await seedDatabase(db, clockNow(), { onlyIfEmpty: true })) !== null;
 }
 
 /** Deletes every row (the schema stays). Used by the demo reset and by onboarding a new shop. */
@@ -68,7 +68,7 @@ export async function wipeDatabase(db: Executor) {
   );
 }
 
-export async function resetDatabase(db: DB, now = new Date()) {
+export async function resetDatabase(db: DB, now = clockNow()) {
   await wipeDatabase(db);
   return seedDatabase(db, now);
 }
@@ -78,7 +78,7 @@ type SeedSummary = { sales: number; saleItems: number; purchases: number; expens
 /** Fills the database with the demo shop. With onlyIfEmpty, returns null if another process already did. */
 export async function seedDatabase(db: DB, now?: Date): Promise<SeedSummary>;
 export async function seedDatabase(db: DB, now: Date, options: { onlyIfEmpty: true }): Promise<SeedSummary | null>;
-export async function seedDatabase(db: DB, now = new Date(), options: { onlyIfEmpty?: boolean } = {}): Promise<SeedSummary | null> {
+export async function seedDatabase(db: DB, now = clockNow(), options: { onlyIfEmpty?: boolean } = {}): Promise<SeedSummary | null> {
   const data = generate(now);
   const seeded = await db.transaction(async (tx) => {
     if (options.onlyIfEmpty) {

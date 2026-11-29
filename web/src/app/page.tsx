@@ -14,7 +14,7 @@ import type { T } from "@/lib/i18n/core";
 import { getCashPosition, getPeriodBooks } from "@/lib/engine/books";
 import { examplesFor } from "@/lib/examples";
 import { getExampleNames, getLowStock, getRecentActivity, type Activity } from "@/lib/queries";
-import { addDays, istDate } from "@/lib/time";
+import { addDays, istDate, clockNow } from "@/lib/time";
 
 export default function Home() {
   return (
@@ -255,7 +255,7 @@ async function ActivityCard() {
                   {a.kind === "expense" || a.kind === "purchase" ? "−" : "+"}
                   {formatINR(a.amountPaise)}
                 </p>
-                <p className="text-sm text-faint">{formatWhen(a.at, new Date(), locale)}</p>
+                <p className="text-sm text-faint">{formatWhen(a.at, clockNow(), locale)}</p>
               </div>
             </div>
           );

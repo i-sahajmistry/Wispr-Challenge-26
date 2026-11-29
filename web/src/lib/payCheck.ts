@@ -2,10 +2,11 @@ import "server-only";
 import { balancesAt } from "@/lib/engine/books";
 import { formatINR } from "@/lib/money";
 import { ServiceError } from "@/lib/services/errors";
+import { clockNow } from "@/lib/time";
 
 /** How much the drawer (cash) or bank (UPI) held at a moment. */
 export async function moneyIn(method: "cash" | "upi", at?: Date): Promise<number> {
-  const balances = await balancesAt(at ?? new Date());
+  const balances = await balancesAt(at ?? clockNow());
   return method === "cash" ? balances.cash : balances.bank;
 }
 

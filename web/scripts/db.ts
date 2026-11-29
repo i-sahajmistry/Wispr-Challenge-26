@@ -1,5 +1,6 @@
 // Database commands for local development. Run from web/:
-//   npm run db:reset   wipe and reseed three months of demo data
+//   npm run db:reset   wipe and reseed three months of demo data, up to now
+//   npm run db:reset -- --at 2026-11-30T11:30:00+05:30   ...up to a fixed time (pair it with DEMO_NOW)
 //   npm run db:empty   wipe everything: the app opens at shop onboarding
 //   npm run db:check   verify stock and balances reconcile, and print demo stats
 // With DATABASE_URL set they act on that database (e.g. the Neon demo database) instead of PGlite.
@@ -15,7 +16,12 @@ async function main() {
 
   if (command === "reset") {
     const started = Date.now();
-    const result = await resetDatabase(db);
+    const flag = process.argv.indexOf("--at");
+    const atText = flag > 0 ? process.argv[flag + 1] : process.env.DEMO_NOW;
+    const at = atText ? new Date(atText) : undefined;
+    if (at && Number.isNaN(at.getTime())) throw new Error(`Not a time: ${atText}. Use e.g. 2026-11-30T11:30:00+05:30`);
+    if (at) console.log(`History ends at ${at.toISOString()}${process.env.DEMO_NOW ? "" : " (set DEMO_NOW to the same time when running the app)"}`);
+    const result = await resetDatabase(db, at);
     console.log(`Seeded ${result.sales} bills (${result.saleItems} items), ${result.purchases} purchases, ${result.expenses} expenses, ${result.from} → ${result.to} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } else if (command === "empty") {
     await wipeDatabase(db);

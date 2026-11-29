@@ -2,9 +2,10 @@ import "server-only";
 import { projectCash } from "./cashflow";
 import { briefing, toCollect } from "./decisions";
 import { cashInputFor, demandFor, loadShop } from "./forecast";
+import { clockNow } from "@/lib/time";
 
 /** Today's 3–5 most valuable actions, from the 7-day stock forecast and 15-day cash forecast. */
-export async function getBriefing(now = new Date()) {
+export async function getBriefing(now = clockNow()) {
   const shop = await loadShop(now);
   const demand = demandFor(shop, 15);
   const cash = projectCash(cashInputFor(shop, demand, 15));
@@ -15,7 +16,7 @@ export async function getBriefing(now = new Date()) {
 }
 
 /** Whom to ask for udhaar first, and whether cash runs low before then. */
-export async function getCollections(now = new Date()) {
+export async function getCollections(now = clockNow()) {
   const shop = await loadShop(now);
   const demand = demandFor(shop, 15);
   const cash = projectCash(cashInputFor(shop, demand, 15));
