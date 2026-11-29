@@ -109,4 +109,5 @@ Next.js 16 (App Router) and TypeScript, Tailwind, Drizzle ORM over PGlite locall
 ## Docs
 
 - [`docs/PLAN.md`](docs/PLAN.md): the implementation plan, scope and build log
+- [`docs/INVESTOR_BRIEF.md`](docs/INVESTOR_BRIEF.md): what it is, how it works, what is advanced, how it differs, a five-minute investor demo
 - [`docs/DEMO.md`](docs/DEMO.md): the 3-minute demo script

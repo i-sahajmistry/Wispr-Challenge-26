@@ -406,6 +406,19 @@ async function planAnswer(intent: Intent): Promise<AssistantReply> {
   const lang = intent.language, r = await attempt(getPlan(intent.amount_rupees ?? undefined));
   if (!r.ok) return offline(lang, r.error);
   const p = r.data, top = p.items.slice(0, 5);
+  // Cash is too tight for any purchase: say so plainly and point at the money that is owed.
+  if (!top.length) {
+    const c = await attempt(getCollections());
+    const overdue = c.ok ? c.data.overdue : 0;
+    return {
+      reply: pick(
+        lang,
+        `अभी ${inr(p.budget)} का सामान लेना सुरक्षित नहीं है: आने वाले बिल और किराए के बाद पैसा कम पड़ सकता है। सुरक्षित ख़रीद-सीमा ${inr(p.default_budget)} है।${overdue > 0 ? ` पहले ${inr(overdue)} का रुका हुआ उधार वसूलिए।` : ""}`,
+        `Not safely right now: after upcoming bills and rent, buying ${inr(p.budget)} of stock could leave you short of cash. Your safe buying budget today is ${inr(p.default_budget)}.${overdue > 0 ? ` Collect the ${inr(overdue)} of overdue udhaar first.` : ""}`,
+      ),
+      options: [{ label: pick(lang, "किससे पैसे लेने हैं?", "Who owes me money?"), say: pick(lang, "किससे पैसे लेने हैं?", "Who owes me money?") }],
+    };
+  }
   return {
     reply: pick(lang, `${inr(p.budget)} में यह लीजिए: ${top.map((i) => `${spoken(i.name)} ${Math.round(i.qty * 10) / 10} ${unitHi(i.unit)}`).join(", ")}। ख़र्च ${inr(p.spend)}, अनुमानित कमाई ${inr(p.expected_profit)}।`, `With ${inr(p.budget)}, buy: ${top.map((i) => `${spoken(i.name)} ${Math.round(i.qty * 10) / 10} ${i.unit}`).join(", ")}. Spend ${inr(p.spend)}, expected profit ${inr(p.expected_profit)}.`),
     card: {
