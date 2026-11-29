@@ -1,0 +1,98 @@
+# Dukaan CFO
+
+**Every shop deserves a CFO.** Dukaan CFO is a voice-first financial decision engine for Indian kirana shops. The owner speaks in Hindi, Hinglish or English, and gets answers to four questions:
+
+- **What did I really earn today?** Profit after the cost of goods, rent, salary and electricity, not just sales.
+- **How much cash can I spend?** Drawer and bank now, and every night for the next 7, 15 or 30 days.
+- **What should I buy with it?** The most profitable basket for a budget that still leaves cash for upcoming bills.
+- **What should I do next?** Today's 3–5 most valuable actions, and a plan when something goes wrong ("Sharma kal ₹8,000 maang raha hai").
+
+**Live demo:** https://wispr-challenge-26-web.vercel.app
+
+## The one rule: the LLM never calculates money
+
+Profit, cash, stock, forecasts and purchase plans come from deterministic, tested TypeScript code. The LLM (Sarvam `sarvam-105b`) only turns what the owner said into a small JSON intent, and every reply is a template filled with the engine's numbers. Entries (sales, udhaar, stock, payments, expenses) are shown as a preview and saved only after the owner says "haan".
+
+## Quick start (no keys needed)
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+Open http://localhost:3000. The first visit creates a local database (PGlite, in `web/.data/`) and fills it with three months of history for a demo shop, Gupta Kirana Store in Lucknow.
+
+Without keys the app still works end to end:
+- typed questions and entries are understood by a keyword parser (try "Aaj kya karna chahiye?", "10000 mein kya kharidun?", "Sharma kal 8000 maang raha hai")
+- the browser's speech recognition handles the mic, where the browser supports it
+
+### With keys (better voice)
+
+Copy `web/.env.example` to `web/.env.local` and set `SARVAM_API_KEY` (from https://dashboard.sarvam.ai). That turns on Sarvam speech-to-text, the Sarvam LLM for understanding, and Sarvam text-to-speech for replies. A visitor can also paste their own Sarvam key in the app (Voice settings); it's used for their requests only and never stored on the server.
+
+### Docker
+
+```bash
+docker compose up --build
+```
+
+### Reset the demo data
+
+The demo history is generated relative to today, so reset it before a demo:
+
+```bash
+cd web
+npm run db:reset
+```
+
+Stop the dev server first (the local database is single-process). To reset a deployed Postgres (e.g. Neon), run the same command with `DATABASE_URL` set to that database.
+
+## What's inside
+
+| Page | What it answers |
+|---|---|
+| **Home** | Yesterday's profit, cash, udhaar, low stock, and "Aaj kya karein": today's top actions ranked by rupees × urgency |
+| **Profit** (`/profit`) | Day / week / month P&L: sales, cost of goods, gross margin, share of fixed costs, net profit; drawer and bank reconciliation |
+| **Forecast** (`/forecast`) | Cash each night for 7 / 15 / 30 days (expected and pessimistic), bills due, what runs out before the next delivery, money stuck in extra stock, expiry risk |
+| **Purchase plan** (`/plan`) | "I have ₹10,000, what should I buy?": the best basket per supplier with delivery and payment dates, what was left out and why, and the safe budget |
+| **What if…?** (`/simulate`) | A supplier asking early, late udhaar, slow sales, money taken out; **Recover** says whom to call for udhaar and re-plans the purchase, with cash preserved |
+| **Bolo** (`/assistant`) | The voice copilot for all of the above, plus voice entries |
+
+### The engines (`web/src/lib/engine/`)
+
+- **Profit** (`profit.ts`, `books.ts`): P&L from bills with item-level cost; fixed monthly costs spread per day; cash and bank derived from entries, never stored.
+- **Demand** (`demand.ts`, `seasonality.ts`): per-product daily forecast with weekday, salary-week and festival effects learned from sales, days with an empty shelf left out, damped trend, and an error band. Gives run-out dates, order quantities in whole packs (to the delivery after next, plus safety stock), overstock and FIFO expiry risk. Backtested on held-out days: about 37% closer than "same as last week".
+- **Cash** (`cashflow.ts`): day-by-day projection of sales paid now, each customer's own repayment pace, supplier bills on their due dates, rent and salary, expenses, the owner's weekly withdrawal, and future restocking on each supplier's credit terms. A pessimistic line assumes slow sales and half the collections.
+- **Purchase optimizer** (`optimizer.ts`, `plan.ts`): each pack of each product is valued as the extra expected sales it makes possible × margin (plus goodwill for essentials), minus expiry, slow stock and money cost. An exact multiple-choice knapsack (dynamic programming in ₹10 steps, checked against brute force) picks the best mix. A liquidity loop cuts the budget until cash stays above a 3-day cushion until the order's bills are paid.
+- **Decisions and what-ifs** (`decisions.ts`, `scenario.ts`, `simulate.ts`): the morning briefing, shocks applied to the cash projection, Recover (collection calls counted at half, then a re-planned basket), and distributor offers (discount vs stock that won't sell within a month, with the largest safe part order).
+
+### Voice
+
+Speech → text (Sarvam Saaras, or the browser) → intent JSON (Sarvam LLM, or keywords) → engines → a Hinglish or English reply, spoken back (Sarvam Bulbul). Questions include sales, profit, cash, udhaar, stock, run-out dates, what to order, the purchase plan, today's actions, whom to collect from, and what-ifs. Entries include sales with items, udhaar and repayments, stock received (with credit days), stock corrections, supplier payments, expenses, money taken home, product changes, and undoing the last entry.
+
+## Checks
+
+```bash
+cd web
+npm run engine:check     # P&L identities, demand backtest, cash identities, optimizer vs brute force, what-ifs, briefing
+npm run assistant:check  # name matching, keyword parser, entry repairs, new CFO questions
+npm run db:check         # stock and balances reconcile after the seed (stop the dev server first)
+npx tsc --noEmit && npm run lint
+```
+
+## Privacy and safety
+
+- No audio is stored; speech is turned into text and discarded.
+- The app never asks for Aadhaar, OTPs, passwords or bank details.
+- Nothing is written without a confirmation, and each confirmed entry runs exactly once.
+- Keys live only in `web/.env.local` (git-ignored); the repo runs without any.
+
+## Stack
+
+Next.js 16 (App Router) and TypeScript, Tailwind, Drizzle ORM over PGlite locally or Neon Postgres when deployed, zod, Sarvam AI for speech and language. Deployed on Vercel.
+
+## Docs
+
+- [`docs/PLAN.md`](docs/PLAN.md): the implementation plan, scope and build log
+- [`docs/DEMO.md`](docs/DEMO.md): the 3-minute demo script
