@@ -80,6 +80,31 @@ async function main() {
   ok("reply" in d && /cash or by UPI/.test(d.reply.reply) && d.reply.options?.length === 2, "asks how it was paid");
   d = await run({ intent: "record_expense", expense_category: "rent", amount_rupees: 12000, payment_method: "upi", note: "November" });
   ok("action" in d && d.action.type === "expense" && d.action.amountPaise === 1200000 && d.action.method === "upi", "complete expense → preview", replyOf(d));
+
+  // Saving must finish: a read made outside the saving transaction once waited on it forever (the expense reply).
+  console.log("saving what was drafted (each save must finish)");
+  const { savePending, decidePending } = await import("../src/lib/assistant/entries");
+  const within = <T,>(p: Promise<T>, ms = 15_000) => Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`hung for ${ms / 1000}s`)), ms))]);
+  const saveIt = async (draft: Awaited<ReturnType<typeof run>>) => {
+    if (!("action" in draft)) throw new Error("not a draft");
+    return within(decidePending(await savePending(draft.action), "confirm", "english"));
+  };
+  const total = async (table: string) => Number(((await db.execute(sql.raw(`select count(*) n from ${table}`))) as unknown as { rows: { n: string }[] }).rows[0].n);
+  try {
+    const spent = await saveIt(d);
+    ok(spent.status === "confirmed" && /Rent expense of ₹12,000 saved/.test(spent.reply), "expense saves and says how much this month", spent.reply);
+    ok((await total("expenses")) === 1, "one expense row written");
+    const repairs = await saveIt(await run({ intent: "record_expense", expense_category: "maintenance", amount_rupees: 800, payment_method: "cash", note: "repair" }));
+    ok(repairs.status === "confirmed" && /Repairs expense of ₹800 saved/.test(repairs.reply), "a repairs expense saves", repairs.reply);
+    const bill = await saveIt(await run({ intent: "record_sale", items: [item("Rice", 2)], customer: "Mohan Lal", payment_method: "credit" }));
+    ok(bill.status === "confirmed" && /credit is now ₹100/.test(bill.reply), "a credit sale saves and shows the new balance", bill.reply);
+    const paid = await saveIt(await run({ intent: "record_payment", customer: "Mohan Lal", amount_rupees: 40, payment_method: "cash" }));
+    ok(paid.status === "confirmed", "a repayment saves", paid.reply);
+    ok((await total("expenses")) === 2 && (await total("sales")) === 1, "rows match what was confirmed");
+  } catch (e) {
+    ok(false, "saving finished", e instanceof Error ? e.message : e);
+  }
+
   console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED");
   process.exit(failed ? 1 : 0);
 }

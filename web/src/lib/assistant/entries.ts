@@ -1260,7 +1260,8 @@ async function execute(tx: Executor, a: Action): Promise<{ resultId: string | nu
     case "expense": {
       const e = await recordExpense(tx, { category: a.category, amountPaise: a.amountPaise, method: a.method, description: a.note ?? undefined, source: "voice" });
       const month = istRange("month");
-      const so = (await getExpenseBreakdown(month.start, month.end)).find((x) => x.category === a.category)?.totalPaise ?? 0;
+      // Read through `tx`: a read through the main handle would wait for this transaction, which waits for it.
+      const so = (await getExpenseBreakdown(month.start, month.end, tx)).find((x) => x.category === a.category)?.totalPaise ?? 0;
       const name = expenseName(lang, a.category);
       return {
         resultId: e.id,

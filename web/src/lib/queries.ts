@@ -1,14 +1,14 @@
 import "server-only";
 import { sql, type SQL } from "drizzle-orm";
-import { getDb } from "@/lib/db";
+import { getDb, type Executor } from "@/lib/db";
 import { addDays, istDate, istDayStart } from "@/lib/time";
 
 // Read-only queries shared by the pages and (in Stage 2) the assistant's answers.
 // All numbers come from stored records; money stays in paise until it is displayed.
 
-async function rows<T>(query: SQL): Promise<T[]> {
-  const db = await getDb();
-  const res = (await db.execute(query)) as unknown as { rows: T[] };
+/** Runs a read. Inside a transaction pass its `ex`: the database serves one connection, so a read made through the main handle while a transaction is open waits for that transaction forever. */
+async function rows<T>(query: SQL, ex?: Executor): Promise<T[]> {
+  const res = (await (ex ?? (await getDb())).execute(query)) as unknown as { rows: T[] };
   return res.rows;
 }
 const n = (v: unknown) => Number(v ?? 0);
@@ -373,11 +373,11 @@ export async function getRecentExpenses(limit = 40): Promise<ExpenseRow[]> {
 }
 
 /** Expenses by category for [start, end), biggest first. */
-export async function getExpenseBreakdown(start: Date, end: Date) {
+export async function getExpenseBreakdown(start: Date, end: Date, ex?: Executor) {
   const r = await rows<{ category: string; total: string }>(sql`
     select category::text as category, sum(amount_paise) as total from expenses
     where created_at >= ${iso(start)}::timestamptz and created_at < ${iso(end)}::timestamptz
-    group by category order by total desc`);
+    group by category order by total desc`, ex);
   return r.map((x) => ({ category: x.category, totalPaise: n(x.total) }));
 }
 
