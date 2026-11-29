@@ -59,6 +59,8 @@ export async function getSimulation(budgetPaise: number | null, scenario: Scenar
     before: { lowest: baseCash.lowest, crunch: baseCash.crunch, verdict: verdictOf(baseCash), days: cashPoints(baseCash) },
     after: { lowest: shockCash.lowest, crunch: shockCash.crunch, verdict: verdictOf(shockCash), days: cashPoints(shockCash), shortDays: shockCash.shortDays },
     recovery,
+    /** The plans and cash inputs behind the numbers, so they can be run through the Monte Carlo too. */
+    runs: { planned, beforeInput: p.inputWith(planned), afterInput: applyScenario(p.inputWith(planned), scenario, ids), recoveryBasket: recovery?.basket ?? null, recoveryInput: recovery ? withCalls(applyScenario(p.inputWith(recovery.basket), scenario, ids), recovery.calls, ids) : null },
   };
 }
 
@@ -86,12 +88,13 @@ export async function getOfferCheck(supplierName: string | null, listPaise: numb
   const usefulPaise = Math.round([...covers.values()].reduce((a, b) => a + b, 0));
   const credit = supplier?.creditDays ?? 0;
   const base = cashInputFor(shop, p.demand, p.horizon);
-  const cashFor = (list: number) => {
+  const inputFor = (list: number) => {
     const v = offerValue(list, discountPct, usefulPaise);
     const share = usefulPaise > 0 ? v.usefulPaise / usefulPaise : 0;
     const scaled = new Map([...covers].map(([k, x]) => [k, Math.round(x * share)]));
-    return projectCash(withOffer(base, { on: addDays(shop.today, 1 + credit), title: `${supplierName ?? "Distributor"} offer`, amountPaise: v.payPaise }, scaled));
+    return withOffer(base, { on: addDays(shop.today, 1 + credit), title: `${supplierName ?? "Distributor"} offer`, amountPaise: v.payPaise }, scaled);
   };
+  const cashFor = (list: number) => projectCash(inputFor(list));
   const before = projectCash(base);
   const full = offerValue(listPaise, discountPct, usefulPaise);
   const fullCash = cashFor(listPaise);
@@ -119,9 +122,11 @@ export async function getOfferCheck(supplierName: string | null, listPaise: numb
     full,
     usefulPaise,
     verdict: verdict as "take" | "part" | "skip",
-    part: { listPaise: part, ...partValue, lowest: part ? cashFor(part).lowest : before.lowest },
-    before: { lowest: before.lowest },
-    after: { lowest: fullCash.lowest, crunch: fullCash.crunch },
+    part: { listPaise: part, ...partValue, lowest: part ? cashFor(part).lowest : before.lowest, days: cashPoints(part ? cashFor(part) : before) },
+    before: { lowest: before.lowest, days: cashPoints(before) },
+    after: { lowest: fullCash.lowest, crunch: fullCash.crunch, days: cashPoints(fullCash) },
+    /** The cash inputs behind the numbers (for the Monte Carlo) and which supplier the offer is from. */
+    runs: { base, full: inputFor(listPaise), part: inputFor(part), supplierId: supplier?.id ?? null, usefulOf: (list: number) => offerValue(list, discountPct, usefulPaise).usefulPaise, usefulTotalPaise: usefulPaise },
   };
 }
 

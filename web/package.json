@@ -9,15 +9,21 @@
     "lint": "eslint",
     "db:generate": "drizzle-kit generate",
     "db:reset": "tsx scripts/db.ts reset",
+    "db:empty": "tsx scripts/db.ts empty",
     "db:seed": "tsx scripts/db.ts seed",
     "db:check": "tsx scripts/db.ts check",
     "assistant:check": "tsx --conditions=react-server scripts/check-assistant.ts",
     "engine:check": "tsx scripts/check-engine.ts",
+    "dev:webpack": "next dev --webpack",
+    "setupagent:check": "tsx --conditions=react-server scripts/check-setup-agent.ts",
+    "assistantdrafts:check": "tsx --conditions=react-server scripts/check-assistant-drafts.ts",
     "onboarding:check": "tsx --conditions=react-server scripts/check-onboarding.ts",
-    "week:check": "tsx --conditions=react-server scripts/check-week.ts"
+    "week:check": "tsx --conditions=react-server scripts/check-week.ts",
+    "sales:check": "tsx --conditions=react-server scripts/check-sales.ts",
+    "i18n:check": "tsx scripts/check-i18n.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.14.0",
+    "@anthropic-ai/sdk": "^1.8.0",
     "@electric-sql/pglite": "0.5.16",
     "@neondatabase/serverless": "1.2.0",
     "drizzle-orm": "0.45.4",
@@ -28,6 +34,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.3",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",
@@ -35,6 +42,7 @@
     "drizzle-kit": "0.31.11",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "postcss": "^8.5.32",
     "tailwindcss": "4.3.3",
     "tsx": "4.23.15",
     "typescript": "^5"

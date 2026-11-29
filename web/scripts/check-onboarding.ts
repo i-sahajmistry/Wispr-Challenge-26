@@ -10,7 +10,7 @@ const ok = (c: boolean, m: string) => { console.log(c ? "  ok  " : "  FAIL", m);
 
 async function main() {
   const { closeDb, getHandle, schema } = await import("../src/lib/db");
-  const { createShop, onboardSchema } = await import("../src/lib/services/onboarding");
+  const { createShop } = await import("../src/lib/services/onboarding");
   const { addProduct } = await import("../src/lib/services/inventory");
   const { getStore } = await import("../src/lib/queries");
   const { getStarters } = await import("../src/app/setup/starters");
@@ -23,8 +23,8 @@ async function main() {
     store: { name: "Test Kirana", city: "Kanpur", phone: "9812345678" },
     suppliers: [{ key: "a", name: "Agarwal Traders", creditDays: 7 }, { key: "b", name: "Verma FMCG", creditDays: 0 }],
     products: [
-      { name: "Rice", category: "Staples", unit: "kg" as const, buy: 40, sell: 50, qty: 100, min: 10, supplierKey: "a" },
-      { name: "Soap", category: "Household", unit: "piece" as const, buy: 20, sell: 30, qty: 50, min: 0, supplierKey: "b", packSize: 12, shelfLifeDays: 365, essential: true },
+      { name: "Rice", category: "Staples", unit: "kg" as const, buy: 40, qty: 100, min: 10, supplierKey: "a" },
+      { name: "Soap", category: "Household", unit: "piece" as const, buy: 20, qty: 50, min: 0, supplierKey: "b", packSize: 12, shelfLifeDays: 365, essential: true },
     ],
     cash: { drawer: 5000, bank: 2000 },
     fixedCosts: [{ kind: "rent" as const, title: "Shop rent", amount: 8000, day: 5 }, { kind: "salary" as const, title: "Helper", amount: 0, day: 1 }],
@@ -32,7 +32,7 @@ async function main() {
 
   console.log("first run");
   ok((await getStore()) === null, "a new database has no shop (the app sends the owner to /setup)");
-  ok(getStarters().length > 40 && getStarters().every((s) => s.buy > 0 && s.sell > s.buy * 0.5), `${getStarters().length} starter products with buying and selling prices`);
+  ok(getStarters().length > 40 && getStarters().every((s) => s.buy > 0), `${getStarters().length} starter products with buying prices`);
 
   console.log("opening a shop");
   const r = await createShop(db, base);
@@ -41,7 +41,7 @@ async function main() {
   const prod = await q<{ name: string; quantity: string; min_stock: string; selling_price_paise: string; purchase_price_paise: string; pack_size: string; essential: boolean; supplier: string }>(sql`
     select p.name, p.quantity, p.min_stock, p.selling_price_paise, p.purchase_price_paise, p.pack_size, p.essential, s.name as supplier from products p left join suppliers s on s.id = p.supplier_id order by p.name`);
   const rice = prod.find((p) => p.name === "Rice")!, soap = prod.find((p) => p.name === "Soap")!;
-  ok(Number(rice.quantity) === 100 && Number(rice.selling_price_paise) === 5000 && Number(rice.purchase_price_paise) === 4000, "rice: stock 100, buy ₹40, sell ₹50 (paise)");
+  ok(Number(rice.quantity) === 100 && Number(rice.selling_price_paise) === 0 && Number(rice.purchase_price_paise) === 4000, "rice: stock 100, buy ₹40, selling price left for the first sale");
   ok(Number(rice.min_stock) === 10 && Number(soap.min_stock) === 15, "reorder level kept when given, 30% of opening stock when not (50 → 15)");
   ok(rice.supplier === "Agarwal Traders" && soap.supplier === "Verma FMCG", "each product linked to its supplier");
   ok(Number(soap.pack_size) === 12 && soap.essential, "pack size and essential flag saved");
@@ -53,19 +53,11 @@ async function main() {
   ok(bills.length === 1 && bills[0].title === "Shop rent" && Number(bills[0].amount_paise) === 800000, "only bills with an amount are saved (rent ₹8,000; salary ₹0 skipped)");
   ok(bills[0].next_due_on >= new Date().toISOString().slice(0, 10), `next due date is in the future (${bills[0].next_due_on})`);
 
-  console.log("what the setup screen sends");
-  const payload = { ...base, products: [{ ...base.products[0], aliases: ["chawal"], shelfLifeDays: null, packSize: 1, essential: false }], store: { name: "Gupta Kirana", city: "Lucknow", phone: "" } };
-  ok(onboardSchema.safeParse(payload).success, "a normal form payload is accepted");
-  ok(!onboardSchema.safeParse({ ...payload, products: [{ ...payload.products[0], unit: "tonne" }] }).success, "an unknown unit is rejected");
-  ok(!onboardSchema.safeParse({ ...payload, cash: { drawer: -5, bank: 0 } }).success, "negative opening cash is rejected before it reaches the database");
-  ok(!onboardSchema.safeParse({ ...payload, store: { name: " ", city: "x" } }).success, "a blank shop name is rejected");
-
   console.log("validation: nothing is saved when the input is wrong");
   const names = async () => Number((await q<{ n: string }>(sql`select count(*) n from products`))[0].n);
   ok(!!(await refused(createShop(db, { ...base, store: { ...base.store, name: " " } }))), "shop name is required");
   ok(!!(await refused(createShop(db, { ...base, store: { ...base.store, city: "" } }))), "city is required");
   ok(!!(await refused(createShop(db, { ...base, products: [] }))), "at least one product");
-  ok(!!(await refused(createShop(db, { ...base, products: [{ ...base.products[0], sell: 0 }] }))), "selling price must be more than zero");
   ok(!!(await refused(createShop(db, { ...base, products: [{ ...base.products[0], buy: 0 }] }))), "buying price must be more than zero");
   ok(!!(await refused(createShop(db, { ...base, products: [{ ...base.products[0], qty: -1 }] }))), "stock cannot be negative");
   ok(!!(await refused(createShop(db, { ...base, cash: { drawer: -1, bank: 0 } }))), "opening cash cannot be negative");

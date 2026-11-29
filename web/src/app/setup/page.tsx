@@ -2,11 +2,14 @@ import type { Metadata } from "next";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { PageTitle, Skeleton } from "@/components/ui/kit";
-import { getStore } from "@/lib/queries";
+import { getI18n } from "@/lib/i18n/server";
+import { getInventory, getStore } from "@/lib/queries";
+import { voiceProviders } from "@/lib/voiceProviders";
+import { agentConfigured } from "@/lib/setupAgent/llm";
+import SetupChooser from "./SetupChooser";
 import { getStarters } from "./starters";
-import Wizard from "./Wizard";
 
-export const metadata: Metadata = { title: "Shop setup · Dukaan CFO" };
+export const metadata: Metadata = { title: "Shop Setup · Dukaan CFO" };
 
 export default function SetupPage() {
   return (
@@ -20,14 +23,23 @@ export default function SetupPage() {
 
 async function Setup() {
   await connection();
-  const store = await getStore();
+  const { t } = await getI18n();
+  const [store, items] = await Promise.all([getStore(), getInventory()]);
   return (
     <>
-      <PageTitle
-        title={store ? "Open a new shop" : "Welcome! Let's open your shop"}
-        subtitle={store ? "Five small steps. This replaces the current shop's books." : "Your shop starts empty. Answer a few questions and record your first sale in minutes."}
+      {store ? (
+        <PageTitle title={t("Open your shop")} subtitle={t("5 small steps: shop, products, suppliers, money, go.")} />
+      ) : (
+        <PageTitle title={t("Welcome! Let's open your shop")} subtitle={t("Your shop starts empty. Answer a few questions and you can record your first sale in minutes.")} />
+      )}
+      <SetupChooser
+        starters={getStarters()}
+        currentShop={store?.name ?? null}
+        hasData={items.length > 0}
+        speechInput={voiceProviders().speechInput}
+        naturalVoice={voiceProviders().tts === "sarvam"}
+        voiceAvailable={agentConfigured()}
       />
-      <Wizard starters={getStarters()} currentShop={store?.name ?? null} />
     </>
   );
 }

@@ -1,4 +1,5 @@
 import { MAX_AUDIO_BYTES } from "@/lib/limits";
+import { getI18n } from "@/lib/i18n/server";
 import { KEY_REJECTED_MESSAGE } from "@/lib/llm";
 import { providersFor } from "@/lib/providers";
 import { rateLimit, tooManyRequests } from "@/lib/rateLimit";
@@ -7,10 +8,11 @@ import { transcribeWithWhisper } from "@/lib/whisper";
 
 // Audio is forwarded for transcription and never stored.
 export async function POST(request: Request) {
+  const { t } = await getI18n();
   const providers = providersFor(request);
   if (providers.stt === "browser") {
     return Response.json(
-      { error: "Server speech-to-text is not configured. Use the browser's recognition instead." },
+      { error: t("Server speech-to-text is not configured. Use the browser's recognition instead.") },
       { status: 503 },
     );
   }
@@ -20,12 +22,14 @@ export async function POST(request: Request) {
   const form = await request.formData().catch(() => null);
   const audio = form?.get("audio");
   if (!(audio instanceof Blob) || audio.size === 0) {
-    return Response.json({ error: "No audio received." }, { status: 400 });
+    return Response.json({ error: t("No audio received.") }, { status: 400 });
   }
   if (audio.size > MAX_AUDIO_BYTES) {
-    return Response.json({ error: "Recording is too long. Please keep it under 30 seconds." }, { status: 413 });
+    return Response.json({ error: t("Recording is too long. Please keep it under 30 seconds.") }, { status: 413 });
   }
-  // The language toggle: "hi-IN" or "en-IN". Hindi mode still handles Hinglish (codemix).
+  // A clip this small is only a container header (the mic was stopped almost at once): no speech to read.
+  if (audio.size < 1500) return Response.json({ transcript: "", languageCode: null });
+  // The visitor's language: "hi-IN" or "en-IN". Hindi mode still handles Hinglish (codemix).
   const lang = String(form?.get("lang") ?? "");
   const whisperLang = lang.startsWith("en") ? "en" : lang.startsWith("hi") ? "hi" : "auto";
   const sarvamLang = whisperLang === "auto" ? "unknown" : `${whisperLang}-IN`;
@@ -43,6 +47,6 @@ export async function POST(request: Request) {
       return Response.json({ error: KEY_REJECTED_MESSAGE }, { status: 401 });
     }
     const status = error instanceof SarvamError && error.status === 429 ? 429 : 502;
-    return Response.json({ error: "Could not transcribe the audio. Please try again." }, { status });
+    return Response.json({ error: t("Could not transcribe the audio. Please try again.") }, { status });
   }
 }
