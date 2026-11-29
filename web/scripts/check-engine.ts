@@ -3,7 +3,7 @@ import { projectCash, type CashInput } from "../src/lib/engine/cashflow";
 import { backtest, deliveries, forecastProduct, type ProductHistory } from "../src/lib/engine/demand";
 import { briefing } from "../src/lib/engine/decisions";
 import { bestBasket, expectedSales, idealBasket, productOptions, type ProductOptions } from "../src/lib/engine/optimizer";
-import { buildMoneyPanel, buildPnl, fixedAllocation, type FlowRow } from "../src/lib/engine/profit";
+import { buildMoneyPanel, buildPnl, type FlowRow } from "../src/lib/engine/profit";
 import { applyScenario, collectionCalls, offerValue, verdictOf, withCalls, withOffer } from "../src/lib/engine/scenario";
 import { FLAT, dayList, learnSeasonality, weekdayOf } from "../src/lib/engine/seasonality";
 import { addDays, addMonths, daysInMonth } from "../src/lib/time";
@@ -20,22 +20,13 @@ check(addMonths("2026-01-31", 1) === "2026-02-28", "addMonths clamps to the mont
 check(addMonths("2026-11-01", 1) === "2026-12-01" && addMonths("2026-12-05", 1) === "2027-01-05", "addMonths crosses the year");
 check(daysInMonth("2026-02-10") === 28 && daysInMonth("2028-02-10") === 29 && daysInMonth("2026-11-28") === 30, "daysInMonth handles February and leap years");
 
-// Fixed costs spread over days
-const fixed = [
-  { kind: "rent", title: "Rent", amountPaise: 1_100_000 },
-  { kind: "salary", title: "Salary", amountPaise: 750_000 },
-];
-check(fixedAllocation(fixed, "2026-11-01", "2026-11-30") === 1_850_000, "a full month carries exactly its fixed costs", String(fixedAllocation(fixed, "2026-11-01", "2026-11-30")));
-check(fixedAllocation(fixed, "2026-11-28", "2026-11-28") === Math.round(1_850_000 / 30), "one day carries 1/30 of November");
-const split = fixedAllocation(fixed, "2026-11-30", "2026-12-01");
-check(split === Math.round(1_850_000 / 30 + 1_850_000 / 31), "a range across months uses each month's length", String(split));
 
 // Profit
 const pnl = buildPnl({ revenuePaise: 1_500_000, grossProfitPaise: 360_000, grossEstimated: false, variableExpensesPaise: 20_000, fixedAllocationPaise: 50_000 });
 check(pnl.cogsPaise === 1_140_000, "COGS = revenue − gross profit");
-check(pnl.netProfitPaise === 290_000, "net = gross − fixed share − running costs", String(pnl.netProfitPaise));
+check(pnl.netProfitPaise === 290_000, "net = gross − fixed costs paid − running costs", String(pnl.netProfitPaise));
 check(Math.abs(pnl.marginPct - 24) < 1e-9, "margin % of revenue");
-check(buildPnl({ revenuePaise: 0, grossProfitPaise: 0, grossEstimated: false, variableExpensesPaise: 0, fixedAllocationPaise: 72_300 }).netProfitPaise === -72_300, "a day with no sales still carries its fixed costs");
+check(buildPnl({ revenuePaise: 0, grossProfitPaise: 0, grossEstimated: false, variableExpensesPaise: 0, fixedAllocationPaise: 72_300 }).netProfitPaise === -72_300, "a day with no sales shows only what was actually paid");
 
 // Money: opening + flows = closing, transfers move money without creating it
 const flows: FlowRow[] = [
@@ -197,6 +188,14 @@ const acts = briefing({
 const kinds = acts.map((a) => a.kind);
 check(acts.length <= 5 && acts.every((a, i) => i === 0 || a.score <= acts[i - 1].score), "at most 5 actions, biggest first");
 check(["collect", "pay", "restock", "overstock"].every((k) => kinds.includes(k as (typeof kinds)[number])) && kinds.includes("crunch") === (cash.crunch !== null), "briefing covers udhaar, bills, restock, overstock and a coming crunch", kinds.join(","));
+
+// A shop younger than three weeks: no seasonality to learn, no holdout to score, nothing divides by zero
+const young = learnSeasonality(dayList("2026-11-22", 7), [10, 12, 9, 11, 14, 13, 15].map((x) => x * 1000));
+check(young.weekday.every((x) => x === 1) && Object.keys(young.festival).length === 0, "under 21 days of sales: flat profile, nothing learned from noise");
+const festDays = dayList("2026-10-15", 60);
+const quiet = learnSeasonality(festDays, festDays.map((d) => (d < "2026-10-30" ? 0 : 1000)));
+check([...quiet.weekday, ...quiet.phase, ...Object.values(quiet.festival)].every(Number.isFinite), "festival days with no sales (shop not open yet) never produce NaN");
+check(backtest(dayList("2026-11-22", 7), [1, 1, 1, 1, 1, 1, 1], []).scored === 0, "a one-week-old shop has no accuracy to report (no crash)");
 
 console.log(failed ? `\n${failed} failed` : "\nAll passed");
 process.exit(failed ? 1 : 0);

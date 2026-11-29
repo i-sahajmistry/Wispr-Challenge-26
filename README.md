@@ -21,7 +21,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000. The first visit creates a local database (PGlite, in `web/.data/`) and fills it with three months of history for a demo shop, Gupta Kirana Store in Lucknow.
+Open http://localhost:3000. The first visit creates a local database (PGlite, in `web/.data/`) and opens **shop setup**: five steps (shop, products from a kirana catalogue, suppliers, opening cash and monthly bills), and you can record your first sale straight after. Prefer to look around first? Tap **Try the demo shop** on that screen for Gupta Kirana Store in Lucknow with three months of history (or set `DB_AUTO_SEED=true` to fill an empty database with it automatically). **Shop setup** in the top bar opens a new shop later.
 
 Without keys the app still works end to end:
 - typed questions and entries are understood by a keyword parser (try "Aaj kya karna chahiye?", "10000 mein kya kharidun?", "Sharma kal 8000 maang raha hai")
@@ -57,6 +57,7 @@ Stop the dev server first (the local database is single-process). To reset a dep
 | **Forecast** (`/forecast`) | Cash each night for 7 / 15 / 30 days (expected and pessimistic), bills due, what runs out before the next delivery, money stuck in extra stock, expiry risk |
 | **Purchase plan** (`/plan`) | "I have ₹10,000, what should I buy?": the best basket per supplier with delivery and payment dates, what was left out and why, and the safe budget |
 | **What if…?** (`/simulate`) | A supplier asking early, late udhaar, slow sales, money taken out; **Recover** says whom to call for udhaar and re-plans the purchase, with cash preserved |
+| **Shop setup** (`/setup`) | Opens a new shop: details, products, suppliers, opening cash, monthly bills. An empty database always starts here |
 | **Bolo** (`/assistant`) | The voice copilot for all of the above, plus voice entries |
 
 ### The engines (`web/src/lib/engine/`)
@@ -77,6 +78,8 @@ Speech → text (Sarvam Saaras, or the browser) → intent JSON (Sarvam LLM, or 
 cd web
 npm run engine:check     # P&L identities, demand backtest, cash identities, optimizer vs brute force, what-ifs, briefing
 npm run assistant:check  # name matching, keyword parser, entry repairs, new CFO questions
+npm run onboarding:check # opening a shop: stock, cash, bills, suppliers, validation, replacing a shop
+npm run week:check      # a new shop with 7 days of sales: books, best sellers, forecast, shortfalls, dead stock, plan
 npm run db:check         # stock and balances reconcile after the seed (stop the dev server first)
 npx tsc --noEmit && npm run lint
 ```

@@ -24,6 +24,9 @@ export default function TopBar({ storeName }: { storeName: React.ReactNode }) {
           <SettingsIcon size={22} />
           <span className="hidden sm:inline">Voice</span>
         </Link>
+        <Link href="/setup" className="hidden min-h-12 items-center rounded-xl border border-line px-4 text-base font-semibold text-ink hover:bg-page sm:flex">
+          Shop setup
+        </Link>
         <Link href="/help" className="flex min-h-12 items-center gap-2 rounded-xl border border-line px-4 text-base font-semibold text-ink hover:bg-page">
           <HelpIcon size={22} />
           Help

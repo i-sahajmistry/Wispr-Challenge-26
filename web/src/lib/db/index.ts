@@ -28,7 +28,7 @@ export function getDb(): Promise<DB> {
 }
 
 export function getHandle(options: { autoSeed?: boolean } = {}): Promise<Handle> {
-  g.__kaamDb ??= open(options.autoSeed ?? process.env.DB_AUTO_SEED !== "false").catch((error) => {
+  g.__kaamDb ??= open(options.autoSeed ?? process.env.DB_AUTO_SEED === "true").catch((error) => {
     g.__kaamDb = undefined; // let the next request retry
     throw error;
   });

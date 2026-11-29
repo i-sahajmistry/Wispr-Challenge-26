@@ -193,7 +193,7 @@ function ProfitCard({ books }: { books: PeriodBooks }) {
         <Row label="Sales" value={p.revenuePaise} note="including udhaar sales" />
         <Row label="Cost of goods sold" value={-p.cogsPaise} tone="muted" note="what the sold goods cost you" />
         <Row label="Gross profit" value={p.grossProfitPaise} strong note={`${p.marginPct.toFixed(1)}% of sales${p.grossEstimated ? " · udhaar without items estimated" : ""}`} />
-        <Row label="Rent, salary, bijli (share)" value={-p.fixedAllocationPaise} tone="muted" note="monthly fixed costs spread over each day" />
+        <Row label="Rent, salary, bijli paid" value={-p.fixedAllocationPaise} tone="muted" note="counted on the day you pay them" />
         <Row label="Running costs" value={-p.variableExpensesPaise} tone="muted" note="transport, packaging, repairs…" />
         <Row label={p.netProfitPaise < 0 ? "Net loss" : "Net profit"} value={p.netProfitPaise} strong tone={p.netProfitPaise < 0 ? "red" : "green"} />
       </dl>

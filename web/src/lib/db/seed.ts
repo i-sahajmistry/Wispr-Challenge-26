@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { count, sql } from "drizzle-orm";
-import type { DB } from "./index";
+import type { DB, Executor } from "./index";
 import * as schema from "./schema";
 import {
   CUSTOMERS,
@@ -41,7 +41,8 @@ export async function seedIfEmpty(db: DB): Promise<boolean> {
   return (await seedDatabase(db, new Date(), { onlyIfEmpty: true })) !== null;
 }
 
-export async function resetDatabase(db: DB, now = new Date()) {
+/** Deletes every row (the schema stays). Used by the demo reset and by onboarding a new shop. */
+export async function wipeDatabase(db: Executor) {
   await db.execute(
     sql.raw(
       `TRUNCATE ${[
@@ -65,6 +66,10 @@ export async function resetDatabase(db: DB, now = new Date()) {
       ].join(", ")} CASCADE`,
     ),
   );
+}
+
+export async function resetDatabase(db: DB, now = new Date()) {
+  await wipeDatabase(db);
   return seedDatabase(db, now);
 }
 

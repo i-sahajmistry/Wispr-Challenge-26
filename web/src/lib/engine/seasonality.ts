@@ -45,7 +45,7 @@ const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.l
 /**
  * Learns weekday, month-phase and festival effects from daily sales (any measure: rupees or
  * units), by alternating averages: each effect is the average of sales with the others divided out.
- * Needs a few weeks of history; with less it returns a flat profile.
+ * Needs three weeks of trading days; with less it returns a flat profile.
  */
 export function learnSeasonality(days: string[], sales: number[]): Seasonality {
   const n = days.length;
@@ -60,7 +60,8 @@ export function learnSeasonality(days: string[], sales: number[]): Seasonality {
     // Festivals first, so they don't leak into the weekday profile.
     for (const f of FESTIVALS) {
       const idx = days.map((_, i) => i).filter((i) => fest[i] === f.id);
-      if (idx.length) s.festival[f.id] = mean(idx.map((i) => sales[i] / (level * s.weekday[wd[i]] * s.phase[ph[i]])));
+      const lift = mean(idx.map((i) => sales[i] / (level * s.weekday[wd[i]] * s.phase[ph[i]])));
+      if (idx.length && Number.isFinite(lift) && lift > 0) s.festival[f.id] = lift; // no sales in that week: nothing to learn
     }
     const normal = days.map((_, i) => i).filter((i) => !fest[i]);
     for (let w = 0; w < 7; w++) {

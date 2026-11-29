@@ -412,10 +412,10 @@ async function profitSummary(intent: Intent, now: Date): Promise<AssistantReply>
   const others = p.variableExpensesPaise > 0 ? pick(lang, ` aur doosre kharche ${rs(p.variableExpensesPaise)}`, ` and other expenses of ${rs(p.variableExpensesPaise)}`) : "";
   const reply = pick(
     lang,
-    `${r.hi} ${rs(p.revenuePaise)} ki sale hui. Saamaan ki laagat nikaalkar ${rs(p.grossProfitPaise)} bache${roughly}. Kiraya, salary aur bijli ka hissa ${rs(p.fixedAllocationPaise)}${others} ghatakar, ${p.netProfitPaise >= 0 ? `shuddh munafa ${rs(p.netProfitPaise)}` : `${rs(-p.netProfitPaise)} ka nuksaan`}.`,
-    `${r.en}: sales of ${rs(p.revenuePaise)}. After the cost of goods, ${rs(p.grossProfitPaise)} is left${roughly}. Taking off ${rs(p.fixedAllocationPaise)} for rent, salary and electricity${others}, ${p.netProfitPaise >= 0 ? `the net profit is ${rs(p.netProfitPaise)}` : `that is a loss of ${rs(-p.netProfitPaise)}`}.`,
+    `${r.hi} ${rs(p.revenuePaise)} ki sale hui. Saamaan ki laagat nikaalkar ${rs(p.grossProfitPaise)} bache${roughly}. Kiraya, salary aur bijli par diya ${rs(p.fixedAllocationPaise)}${others} ghatakar, ${p.netProfitPaise >= 0 ? `shuddh munafa ${rs(p.netProfitPaise)}` : `${rs(-p.netProfitPaise)} ka nuksaan`}.`,
+    `${r.en}: sales of ${rs(p.revenuePaise)}. After the cost of goods, ${rs(p.grossProfitPaise)} is left${roughly}. Taking off ${rs(p.fixedAllocationPaise)} paid on rent, salary and electricity${others}, ${p.netProfitPaise >= 0 ? `the net profit is ${rs(p.netProfitPaise)}` : `that is a loss of ${rs(-p.netProfitPaise)}`}.`,
   );
-  // The whole day's share of rent and salary is taken even while the day is still running.
+  // Costs already paid today count even while the day is still running.
   const running = r.current && (intent.period ?? "today") === "today" && p.netProfitPaise < 0
     ? pick(lang, ` Din abhi baaki hai: kharche poore karne ke liye ${rs(-p.netProfitPaise)} aur munafa chahiye.`, ` The day isn't over: ${rs(-p.netProfitPaise)} more profit covers today's costs.`)
     : "";

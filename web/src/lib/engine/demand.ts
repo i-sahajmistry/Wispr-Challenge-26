@@ -28,6 +28,8 @@ export type ProductHistory = {
   sold: number[];
   received: number[];
   opening: number[];
+  /** The day stock first arrived (null: unknown). A product this new has not had time to prove it does not sell. */
+  firstStockedOn?: string | null;
   /** Deliveries that may still be on the shelf, newest first. */
   receipts: { on: string; qty: number }[];
 };
@@ -104,6 +106,8 @@ const STOCK_LOOKAHEAD = 30;
 const EXCESS_COVER_DAYS = 21;
 const EXCESS_KEEP_DAYS = 14;
 const EXCESS_MIN_PAISE = 30_000;
+/** An unsold product is only called dead stock after this many days in the shop. */
+const NEW_PRODUCT_DAYS = 30;
 
 /**
  * Turns per-day movement totals into the series the forecast needs. `net` includes today's
@@ -252,7 +256,8 @@ export function forecastProduct(p: ProductHistory, input: Omit<DemandInput, "pro
   const coverDays = perDay > 0 ? stock / perDay : null;
   const keep = sum(all.slice(0, EXCESS_KEEP_DAYS));
   const extra = stock - keep;
-  const excess = (coverDays === null ? stock > 0 : coverDays > EXCESS_COVER_DAYS) && extra * p.costPaise >= EXCESS_MIN_PAISE
+  const isNew = p.firstStockedOn ? (Date.parse(today) - Date.parse(p.firstStockedOn)) / 86_400_000 < NEW_PRODUCT_DAYS : false;
+  const excess = (coverDays === null ? stock > 0 && !isNew : coverDays > EXCESS_COVER_DAYS) && extra * p.costPaise >= EXCESS_MIN_PAISE
     ? { units: round2(extra), lockedPaise: Math.round(extra * p.costPaise) }
     : null;
 
@@ -311,6 +316,8 @@ export type DemandForecast = ReturnType<typeof forecastDemand>;
  */
 export function backtest(days: string[], shopSales: number[], products: ProductHistory[], holdout = 14) {
   const cut = days.length - holdout;
+  // Needs two weeks to learn from and two to check: a shop with less history has nothing to score yet.
+  if (cut < holdout) return { wape: 0, naiveWape: 0, scored: 0, from: "", to: "" };
   const train = days.slice(0, cut);
   const seasonality = learnSeasonality(train, shopSales.slice(0, cut));
   let err = 0;

@@ -1,17 +1,7 @@
 // Profit and money for a period, from figures the books already hold. Pure functions, so the
 // arithmetic is tested without a database (scripts/check-engine.ts).
 
-import { addDays, daysInMonth } from "@/lib/time";
-
 export type FixedCost = { kind: string; title: string; amountPaise: number };
-
-/** A month's fixed costs spread evenly over its days: what each day in [from, to] must carry. */
-export function fixedAllocation(monthly: FixedCost[], from: string, to: string): number {
-  const perMonth = monthly.reduce((s, f) => s + f.amountPaise, 0);
-  let total = 0;
-  for (let d = from; d <= to; d = addDays(d, 1)) total += perMonth / daysInMonth(d);
-  return Math.round(total);
-}
 
 export type PnlInput = {
   revenuePaise: number;

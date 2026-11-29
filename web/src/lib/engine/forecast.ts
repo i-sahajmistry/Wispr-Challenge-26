@@ -23,8 +23,13 @@ const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 /** Everything the forecasts and the purchase plan need, read once. */
 export async function loadShop(now = new Date()) {
   const today = istDate(now);
-  const days = dayList(addDays(today, -HISTORY_DAYS), HISTORY_DAYS);
-  const start = istDayStart(days[0]);
+  // History starts at the shop's first sale: days before it were "not open yet", not "no demand".
+  const firstStocked = new Map((await rows<{ product_id: string; day: string }>(sql`select product_id, to_char(min(created_at) at time zone 'Asia/Kolkata', 'YYYY-MM-DD') as day from inventory_movements group by 1`)).map((r) => [r.product_id, r.day]));
+  const [{ first }] = await rows<{ first: string | null }>(sql`select to_char(min(created_at) at time zone 'Asia/Kolkata', 'YYYY-MM-DD') as first from sales`);
+  const window = addDays(today, -HISTORY_DAYS);
+  const begin = first && first > window ? first : window;
+  const days = dayList(begin, Math.max(0, Math.round((Date.parse(today) - Date.parse(begin)) / 86_400_000)));
+  const start = istDayStart(begin);
   const todayStart = istDayStart(today);
   const iso = (d: Date) => d.toISOString();
   const since = (daysBack: number) => iso(istDayStart(addDays(today, -daysBack)));
@@ -93,6 +98,7 @@ export async function loadShop(now = new Date()) {
     shelfLifeDays: p.shelf_life_days,
     essential: p.essential,
     supplier: p.supplier_id ? { id: p.supplier_id, name: p.supplier!, creditDays: p.credit_days ?? 0, visitDays: p.visit_days ?? [] } : null,
+    firstStockedOn: firstStocked.get(p.id) ?? null,
     ...productSeries(days, n(p.quantity), per.get(p.id) ?? new Map(), todayNet.get(p.id) ?? 0),
     receipts: (receipts.get(p.id) ?? []).sort((a, b) => b.on.localeCompare(a.on)),
   }));

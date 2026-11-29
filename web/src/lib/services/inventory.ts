@@ -16,6 +16,9 @@ export type NewProduct = {
   minStock?: number;
   aliases?: string[];
   supplierId?: string | null;
+  packSize?: number;
+  shelfLifeDays?: number | null;
+  essential?: boolean;
 };
 
 /** Two active products with the same name would make voice entries ambiguous. */
@@ -48,9 +51,13 @@ export async function addProduct(ex: Executor, input: NewProduct) {
         unit: input.unit,
         purchasePricePaise: input.purchasePricePaise,
         sellingPricePaise: input.sellingPricePaise,
-        minStock: input.minStock ?? 0,
+        // No reorder level given: 30% of opening stock (changeable later).
+        minStock: input.minStock || roundQty(openingQty * 0.3),
         aliases: cleanAliases(input.aliases),
         supplierId: input.supplierId ?? null,
+        packSize: input.packSize ?? 1,
+        shelfLifeDays: input.shelfLifeDays ?? null,
+        essential: input.essential ?? false,
       })
       .returning();
     if (openingQty > 0) await moveStock(tx, { productId: product.id, change: openingQty, reason: "opening" });
