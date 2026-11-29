@@ -16,7 +16,7 @@ import {
 import { getCashPosition, getPeriodBooks } from "@/lib/engine/books";
 import { inr } from "@/lib/engine/fmt";
 import { stockHealth } from "@/lib/inventory";
-import { attempt, getBriefing, getCollections, getForecast, getPlan, runWhatIf, type Scenario } from "@/lib/engine/advice";
+import { attempt, getBriefing, getCollections, getForecast, getPlan, runWhatIf, type Scenario, type WhatIf } from "@/lib/engine/advice";
 import { getSupplierOptions } from "@/lib/engine/advice";
 import { addDays, istDate, istDayStart } from "@/lib/time";
 import type { Intent, Period } from "./intent";
@@ -477,6 +477,20 @@ async function planAnswer(intent: Intent): Promise<AssistantReply> {
   };
 }
 
+/** "Call Mohan Singh, Deepak Yadav for ₹8,400; pay Sharma Traders ₹3,500 now and ₹4,500 on Sat, 5 Dec; keep buying as planned." */
+function recoverySteps(s: NonNullable<NonNullable<WhatIf["alternative"]>["steps"]>, lang: Intent["language"]) {
+  const day = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(lang === "english" ? "en-IN" : "hi-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+  const sup = spoken(s.supplier === "the supplier" ? pick(lang, "सप्लायर", "the supplier") : s.supplier);
+  const parts = [
+    s.calls.length ? pick(lang, `${s.calls.map(spoken).join(", ")} से ${inr(s.collect)} उधार वसूलिए`, `call ${s.calls.join(", ")} for ${inr(s.collect)}`) : "",
+    s.split ? (s.split.now > 0
+      ? pick(lang, `${sup} को अभी ${inr(s.split.now)} दीजिए और बाकी ${inr(s.split.rest)} ${day(s.split.on)} को`, `pay ${sup} ${inr(s.split.now)} now and ${inr(s.split.rest)} on ${day(s.split.on)}`)
+      : pick(lang, `${sup} से ${day(s.split.on)} तक रुकने को कहिए`, `ask ${sup} to wait until ${day(s.split.on)}`)) : "",
+    s.defer.length ? pick(lang, `${s.defer.map(spoken).join(", ")} की ख़रीद टालिए`, `defer ${s.defer.join(", ")}`) : pick(lang, "ख़रीद योजना वैसी ही रखिए", "keep buying as planned"),
+  ];
+  return parts.filter(Boolean).join("; ");
+}
+
 async function whatIfAnswer(intent: Intent): Promise<AssistantReply> {
   const lang = intent.language, amount = intent.amount_rupees;
   if (!intent.scenario || !amount) return { reply: pick(lang, "कितने रुपये की बात है? जैसे: 'शर्मा कल 8000 माँग रहा है' या 'डिस्ट्रीब्यूटर 20000 पर 10% दे रहा है'।", "What amount is it? For example: 'Sharma wants 8000 tomorrow' or 'distributor offers 10% on 20000'."), options: examples(lang) };
@@ -484,14 +498,14 @@ async function whatIfAnswer(intent: Intent): Promise<AssistantReply> {
   if (intent.scenario === "scheme") {
     const sups = await getSupplierOptions(), sup = Math.max(0, sups.findIndex((s) => intent.supplier && s.name.toLowerCase().includes(intent.supplier.toLowerCase().split(" ")[0])));
     action = { type: "scheme", sup, spend: amount, disc: (intent.percent ?? 10) / 100 }; href = `/simulate?s=scheme&sup=${sup}&spend=${amount}&disc=${intent.percent ?? 10}`;
-  } else if (intent.scenario === "supplier_demand") { action = { type: "supplier_demand", amount, day: 1, delay_days: 10 }; href = `/simulate?s=shock&amount=${amount}`; }
+  } else if (intent.scenario === "supplier_demand") { action = { type: "supplier_demand", amount, day: 1, delay_days: 10, customer: intent.customer ?? undefined, supplier: intent.supplier ?? undefined }; href = `/simulate?s=shock&amount=${amount}`; }
   else { action = { type: "withdraw", amount }; href = `/simulate?s=withdraw&amount=${amount}`; }
   const r = await attempt(runWhatIf(action));
   if (!r.ok) return offline(lang, r.error);
   const w = r.data, a = w.alternative, bad = w.verdict === "no-go" || w.verdict === "at-risk";
   const head = bad ? pick(lang, intent.scenario === "supplier_demand" ? "पैसा कम पड़ सकता है।" : "ऐसा मत कीजिए।", intent.scenario === "supplier_demand" ? "Cash may run short." : "Don't do it as planned.") : pick(lang, "ठीक है, कर सकते हैं।", "That works.");
   return {
-    reply: `${head} ${pick(lang, `पैसा ख़त्म होने का ख़तरा ${Math.round(w.before.p_cashout * 100)}% से ${Math.round(w.after.p_cashout * 100)}% हो जाएगा।`, `Chance of running out of cash goes from ${Math.round(w.before.p_cashout * 100)}% to ${Math.round(w.after.p_cashout * 100)}%.`)}${a && bad ? ` ${pick(lang, "बेहतर योजना", "Better plan")}: ${a.label.replace(/^Recovery plan: /, "")}.` : ""}`,
+    reply: `${head} ${pick(lang, `पैसा ख़त्म होने का ख़तरा ${Math.round(w.before.p_cashout * 100)}% से ${Math.round(w.after.p_cashout * 100)}% हो जाएगा।`, `Chance of running out of cash goes from ${Math.round(w.before.p_cashout * 100)}% to ${Math.round(w.after.p_cashout * 100)}%.`)}${a && bad ? ` ${pick(lang, "बेहतर योजना", "Better plan")}: ${a.steps ? recoverySteps(a.steps, lang) : a.label.replace(/^Recovery plan: /, "")}${pick(lang, "।", ".")}${a.metrics.p_cashout < w.after.p_cashout ? ` ${pick(lang, `इससे ख़तरा ${Math.round(a.metrics.p_cashout * 100)}% रह जाएगा।`, `That brings the risk down to ${Math.round(a.metrics.p_cashout * 100)}%.`)}` : ""}` : ""}`,
     card: {
       title: pick(lang, "सिमुलेशन (30 दिन)", "Simulation (30 days)"),
       rows: [

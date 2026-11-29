@@ -5,7 +5,7 @@ import { RECENT_MESSAGES, parseTextWithRules, parseWithLlm, quickAnswer, soundsL
 import { adviseFromData, shopContext } from "@/lib/assistant/context";
 import { findMentions, loadCatalog } from "@/lib/assistant/resolve";
 import { splitOperations } from "@/lib/assistant/compound";
-import { stockBought, verifyEntry } from "@/lib/assistant/verify";
+import { namedProductsOnly, stockBought, verifyEntry } from "@/lib/assistant/verify";
 import { makeT } from "@/lib/i18n/core";
 import { MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS } from "@/lib/limits";
 import { KEY_REJECTED_MESSAGE, isKeyRejected, isLlmRateLimited } from "@/lib/llm";
@@ -138,6 +138,13 @@ export async function POST(request: Request) {
     if (kind) intent = { ...intent, intent: kind };
   }
   intent = stockBought(intent, last.content, catalog); // "I purchased cheeni" is stock in, not a purchase plan
+  // "Sharma kal 8000 maang raha hai, aur Mohan late dega": the customer the model left out of a what-if.
+  if (intent.intent === "what_if" && !intent.customer) {
+    const sups = findMentions(last.content, catalog.suppliers).map((m) => m.key);
+    const person = findMentions(last.content, catalog.customers).find((m) => !sups.some((k) => k.includes(m.key) || m.key.includes(k)));
+    if (person) intent = { ...intent, customer: person.key }; // the words said: "Mohan" may be two customers
+  }
+  intent = namedProductsOnly(intent, last.content, catalog); // "10000 mein kya kharidun?" is the whole basket, whatever product the model added
   if (WRITE_INTENTS.has(intent.intent)) {
     const userText = messages.filter((m) => m.role === "user").map((m) => m.content).join(" \n ");
     intent = verifyEntry(intent, last.content, userText, catalog);

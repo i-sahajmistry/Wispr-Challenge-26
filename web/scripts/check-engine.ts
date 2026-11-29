@@ -165,7 +165,7 @@ const people = [
 const calls = collectionCalls(people, 450_000);
 check(calls[0].id === "b" && calls.every((c, i) => i === 0 || c.expectPaise <= calls[i - 1].expectPaise), "most expected money first", JSON.stringify(calls.map((c) => c.id)));
 check(calls.reduce((s, c) => s + c.expectPaise, 0) >= 450_000 && calls.length <= 5 && !calls.some((c) => c.id === "d"), "calls cover the gap, skip tiny balances", JSON.stringify(calls));
-check(collectionCalls(people, 450_000, "b").every((c) => c.id !== "b") && collectionCalls(people, 0).length === 0, "skips the customer said to be late; no gap, no calls");
+check(collectionCalls(people, 450_000, ["b"]).every((c) => c.id !== "b") && collectionCalls(people, 0).length === 0, "skips the customer said to be late; no gap, no calls");
 const one = collectionCalls([{ id: "c1", name: "A", owedPaise: 100_000, late: false }], 50_000);
 const called = projectCash(withCalls(cashIn, one, ids, 1));
 check(called.days[1].collectionsPaise >= one[0].expectPaise && called.days.reduce((s, d) => s + d.collectionsPaise, 0) === 100_000, "called money comes tomorrow; never more than they owe", String(called.days.reduce((s, d) => s + d.collectionsPaise, 0)));

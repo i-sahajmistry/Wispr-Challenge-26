@@ -62,7 +62,8 @@ async function Plan({ searchParams }: { searchParams: PageProps<"/plan">["search
       <div className="grid gap-6 lg:grid-cols-[3fr_2fr]">
         <Card>
           <CardHeader icon={<CartIcon size={26} />} title={t("Buy these ({n})", { n: p.items.length })} />
-          {p.items.length === 0 ? <p className="text-lg text-muted">{t("Nothing is worth buying with this budget.")}</p> : (
+          {p.cash_limited && p.items.length > 0 && <p className="mb-2 rounded-xl bg-page p-3 text-sm text-muted">{t("Less than your budget, so cash still covers the bills coming up.")}</p>}
+          {p.items.length === 0 ? <p className="text-lg text-muted">{p.cash_limited ? t("Not safely right now: buying would leave cash short for the bills coming up. Collect udhaar first.") : t("Nothing is worth buying with this budget.")}</p> : (
             <ul className="divide-y divide-line">
               {p.items.map((i) => (
                 <li key={i.id} className="flex items-start justify-between gap-3 py-3">

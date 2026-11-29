@@ -9,7 +9,7 @@ export type Scenario = {
   /** A supplier wants money early: open bills move up to that day, anything beyond is extra. */
   supplier?: { name: string; amountPaise: number; inDays: number };
   /** Udhaar comes in late: nobody (or one customer) pays back for this many days. */
-  late?: { days: number; customerId?: string };
+  late?: { days: number; /** Only these customers pay late (else everyone). */ customerIds?: string[] };
   /** Sales fall by this share (0.2 = 20% less). */
   salesDown?: number;
   /** Money taken out today (ghar kharch, a family need). */
@@ -37,7 +37,7 @@ export function applyScenario(input: CashInput, s: Scenario, customerIds: string
   }
   if (s.withdrawalPaise) extraOut.push({ on: input.today, title: "Money taken out", amountPaise: s.withdrawalPaise, kind: "owner" });
   const customers = s.late
-    ? input.customers.map((c, k) => (s.late!.customerId && customerIds[k] !== s.late!.customerId ? c : { ...c, holdDays: s.late!.days }))
+    ? input.customers.map((c, k) => (s.late!.customerIds?.length && !s.late!.customerIds.includes(customerIds[k]) ? c : { ...c, holdDays: s.late!.days }))
     : input.customers;
   return {
     ...input,
@@ -57,10 +57,10 @@ const PAYS = { regular: 0.6, late: 0.35 };
  * Whom to call for udhaar, most expected money first, until the expected total covers `gapPaise`
  * (at most five calls). Customers the scenario says will pay late are skipped.
  */
-export function collectionCalls(customers: { id: string; name: string; owedPaise: number; late: boolean }[], gapPaise: number, skip?: string): Call[] {
+export function collectionCalls(customers: { id: string; name: string; owedPaise: number; late: boolean }[], gapPaise: number, skip: string[] = []): Call[] {
   if (gapPaise <= 0) return [];
   const ranked = customers
-    .filter((c) => c.id !== skip && c.owedPaise >= 50_000)
+    .filter((c) => !skip.includes(c.id) && c.owedPaise >= 50_000)
     .map((c) => {
       const ask = Math.floor(c.owedPaise / 10_000) * 10_000;
       return { id: c.id, name: c.name, owedPaise: c.owedPaise, askPaise: ask, expectPaise: Math.round((ask * (c.late ? PAYS.late : PAYS.regular)) / 10_000) * 10_000, late: c.late };

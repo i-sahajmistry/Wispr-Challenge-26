@@ -1,5 +1,5 @@
 import "server-only";
-import { projectCash, type CashProjection } from "./cashflow";
+import { projectCash, type CashInput, type CashProjection } from "./cashflow";
 import { loadShop } from "./forecast";
 import { droppedFrom, type Basket } from "./optimizer";
 import { cashPoints, planner } from "./plan";
@@ -26,16 +26,30 @@ export async function getSimulation(budgetPaise: number | null, scenario: Scenar
   const shockCash = after(planned);
 
   let recovery = null;
+  let recoveryInput: ((b: Basket) => CashInput) | null = null;
   if (recover) {
-    const gap = p.bufferPaise - shockCash.lowest.paise;
-    const calls = collectionCalls(shop.customers, gap, scenario.late?.customerId);
-    const fixed = (b: Basket): CashProjection => projectCash(withCalls(applyScenario(p.inputWith(b), scenario, ids), calls, ids));
-    const safeAfter = p.safeBudget(fixed);
+    // Back to where the shop stood before the surprise: its cushion, or its existing low point if that was already under it.
+    const floor = Math.min(p.bufferPaise, baseCash.lowest.paise);
+    const gap = floor - shockCash.lowest.paise;
+    const calls = collectionCalls(shop.customers, gap, scenario.late?.customerIds);
+    const called = (input: CashInput) => withCalls(input, calls, ids);
+    // Calls not enough: ask the supplier to take part now and the rest on a later day the cash can carry.
+    const split = scenario.supplier ? splitPayment(scenario, floor, p.horizon, shop.today, (sc, restOn, rest) => projectCash(called(withRest(applyScenario(p.inputWith(planned), sc, ids), restOn, rest, scenario.supplier!.name))), projectCash(called(applyScenario(p.inputWith(planned), scenario, ids)))) : null;
+    const input = (b: Basket): CashInput => {
+      if (!split) return called(applyScenario(p.inputWith(b), scenario, ids));
+      const sc = { ...scenario, supplier: { ...scenario.supplier!, amountPaise: split.nowPaise } };
+      return called(withRest(applyScenario(p.inputWith(b), sc, ids), split.restOn, split.restPaise, scenario.supplier!.name));
+    };
+    recoveryInput = input;
+    const fixed = (b: Basket): CashProjection => projectCash(input(b));
+    const safeAfter = p.safeBudget(fixed, floor);
     const basket = safeAfter >= planned.costPaise ? planned : p.solve(Math.min(budget, safeAfter));
     const cash = fixed(basket);
     recovery = {
       calls,
       expectPaise: calls.reduce((s, c) => s + c.expectPaise, 0),
+      /** Part of the supplier's demand paid now, the rest later (null when the calls cover it). */
+      split,
       basket,
       suppliers: p.bySupplier(basket),
       /** What moves to a later order (or is bought less). */
@@ -60,11 +74,46 @@ export async function getSimulation(budgetPaise: number | null, scenario: Scenar
     after: { lowest: shockCash.lowest, crunch: shockCash.crunch, verdict: verdictOf(shockCash), days: cashPoints(shockCash), shortDays: shockCash.shortDays },
     recovery,
     /** The plans and cash inputs behind the numbers, so they can be run through the Monte Carlo too. */
-    runs: { planned, beforeInput: p.inputWith(planned), afterInput: applyScenario(p.inputWith(planned), scenario, ids), recoveryBasket: recovery?.basket ?? null, recoveryInput: recovery ? withCalls(applyScenario(p.inputWith(recovery.basket), scenario, ids), recovery.calls, ids) : null },
+    runs: { planned, beforeInput: p.inputWith(planned), afterInput: applyScenario(p.inputWith(planned), scenario, ids), recoveryBasket: recovery?.basket ?? null, recoveryInput: recovery && recoveryInput ? recoveryInput(recovery.basket) : null },
   };
 }
 
 export type Simulation = Awaited<ReturnType<typeof getSimulation>>;
+
+const SPLIT_STEP = 50_000; // ₹500
+
+/** The rest of a supplier's demand, paid on a later day. */
+function withRest(input: CashInput, on: string, restPaise: number, name: string): CashInput {
+  if (restPaise <= 0) return input;
+  return { ...input, extraOut: [...(input.extraOut ?? []), { on, title: `${name} (rest)`, amountPaise: restPaise, kind: "supplier" }] };
+}
+
+/**
+ * When udhaar calls can't cover a supplier's demand: the most that can be paid on the day asked, and the
+ * earliest later day for the rest, keeping cash at or above `floor` every night. If no split keeps the
+ * floor, the one with the highest low point (paying more now on a tie).
+ */
+function splitPayment(
+  scenario: Scenario,
+  floor: number,
+  horizon: number,
+  today: string,
+  cashWith: (sc: Scenario, restOn: string, restPaise: number) => CashProjection,
+  whole: CashProjection,
+) {
+  const ask = scenario.supplier!;
+  if (whole.lowest.paise >= floor) return null;
+  let best: { nowPaise: number; restPaise: number; restOn: string; lowest: number } | null = null;
+  for (let now = Math.floor((ask.amountPaise - 1) / SPLIT_STEP) * SPLIT_STEP; now >= 0; now -= SPLIT_STEP) {
+    for (let d = ask.inDays + 1; d < horizon; d++) {
+      const restOn = addDays(today, d);
+      const lowest = cashWith({ ...scenario, supplier: { ...ask, amountPaise: now } }, restOn, ask.amountPaise - now).lowest.paise;
+      if (lowest >= floor) return { nowPaise: now, restPaise: ask.amountPaise - now, restOn };
+      if (!best || lowest > best.lowest) best = { nowPaise: now, restPaise: ask.amountPaise - now, restOn, lowest };
+    }
+  }
+  return best && best.lowest > whole.lowest.paise ? { nowPaise: best.nowPaise, restPaise: best.restPaise, restOn: best.restOn } : null;
+}
 
 const OFFER_STEP = 50_000; // partial orders in ₹500 steps
 

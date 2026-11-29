@@ -227,15 +227,20 @@ export function basketBySupplier(basket: Basket) {
 
 export type Dropped = { id: string; name: string; reason: string; costPaise: number; valuePaise: number };
 
-/** What the ideal basket has that this one doesn't, and products deliberately not bought. */
-export function droppedFrom(basket: Basket, ideal: Basket, options: ProductOptions[]): Dropped[] {
+/**
+ * What the ideal basket has that this one doesn't, and products deliberately not bought. `asked` is the
+ * basket the budget alone would buy: what it has and this one doesn't was cut to keep cash for bills.
+ */
+export function droppedFrom(basket: Basket, ideal: Basket, options: ProductOptions[], asked?: Basket): Dropped[] {
   const got = new Map(basket.lines.map((l) => [l.id, l]));
+  const wanted = new Map((asked?.lines ?? []).map((l) => [l.id, l.packs]));
   const out: Dropped[] = [];
   for (const l of ideal.lines) {
     const have = got.get(l.id);
     if (have && have.packs >= l.packs) continue;
     const less = have ? `${have.packs} of ${l.packs} packs` : "left out";
-    out.push({ id: l.id, name: l.name, reason: `Less profit per rupee (${less})`, costPaise: l.costPaise - (have?.costPaise ?? 0), valuePaise: l.valuePaise - (have?.valuePaise ?? 0) });
+    const forCash = (wanted.get(l.id) ?? 0) > (have?.packs ?? 0);
+    out.push({ id: l.id, name: l.name, reason: forCash ? `Cash is needed for bills first (${less})` : `Less profit per rupee (${less})`, costPaise: l.costPaise - (have?.costPaise ?? 0), valuePaise: l.valuePaise - (have?.valuePaise ?? 0) });
   }
   for (const o of options) {
     if (o.f.excess) out.push({ id: o.f.id, name: o.f.name, reason: `Too much stock already (${o.f.coverDays === null ? "not selling" : `${Math.round(o.f.coverDays)} days`})`, costPaise: 0, valuePaise: 0 });

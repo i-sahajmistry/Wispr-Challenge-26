@@ -56,12 +56,18 @@ export type Forecast = {
 };
 export type Plan = {
   budget: number; default_budget: number; spend: number; expected_profit: number; cash_after: number; pay_now: number; on_credit: number; items: Line[];
+  /** The budget would buy more, but that would leave cash short for bills. */
+  cash_limited: boolean;
   dropped: { id: string; name: string; ideal_qty: number; got_qty: number; cost: number; reason: string }[];
   ideal: { spend: number; expected_profit: number }; metrics: Metrics; cash_path: { p10: number[]; p50: number[]; p90: number[] };
 };
 export type WhatIf = {
   verdict: "go" | "no-go" | "ok" | "at-risk"; before: Metrics; after: Metrics; notes: string[]; recommend?: string;
-  alternative: { label: string; items: Line[]; metrics: Metrics; liquidity_preserved?: number } | null;
+  alternative: {
+    label: string; items: Line[]; metrics: Metrics; liquidity_preserved?: number;
+    /** The recovery steps, for replies in the owner's language. */
+    steps?: { calls: string[]; collect: number; supplier: string; split: { now: number; rest: number; on: string } | null; defer: string[] };
+  } | null;
 };
 export type Collections = {
   total: number; overdue: number;
@@ -71,7 +77,7 @@ export type Credit = { customers: { id: string; customer: string; p_default: num
 
 export type Scenario =
   | { type: "scheme"; sup: number; spend: number; disc: number }
-  | { type: "supplier_demand"; amount: number; day: number; delay_days: number }
+  | { type: "supplier_demand"; amount: number; day: number; delay_days: number; /** Only this customer pays late (else everyone). */ customer?: string; /** Who is asking, for the advice text. */ supplier?: string }
   | { type: "withdraw"; amount: number }
   | { type: "clear"; sku: string; discount: number };
 
@@ -206,6 +212,24 @@ export async function getForecast(): Promise<Forecast> {
   };
 }
 
+/** Everyone whose name is what was said, or starts with it ("Mohan" → Mohan Singh and Mohan Lal Sharma). */
+function matching<T extends { name: string }>(list: T[], said: string): T[] {
+  const s = said.trim().toLowerCase();
+  if (!s) return [];
+  const exact = list.filter((c) => c.name.toLowerCase() === s);
+  return exact.length ? exact : list.filter((c) => c.name.toLowerCase().startsWith(s) || c.name.toLowerCase().split(/\s+/).includes(s));
+}
+const onlyMatch = <T extends { name: string }>(list: T[], said: string) => { const m = matching(list, said); return m.length === 1 ? m[0] : undefined; };
+
+/** The shop's supplier called `said` ("Sharma" → "Sharma Traders"). */
+function supplierName(shop: Shop, said?: string) {
+  if (!said) return null;
+  const names = [...new Set(shop.history.filter((h) => h.supplier).map((h) => h.supplier!.name))].map((name) => ({ name }));
+  return onlyMatch(names, said)?.name ?? null;
+}
+
+const dayText = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+
 export async function getPlan(budget?: number): Promise<Plan> {
   const x = await look();
   const cashWith = (b: Basket) => projectCash(x.p.inputWith(b));
@@ -223,7 +247,8 @@ export async function getPlan(budget?: number): Promise<Plan> {
     pay_now: rupees(payNow),
     on_credit: rupees(fit.basket.costPaise - payNow),
     items: x.lines(fit.basket),
-    dropped: droppedFrom(fit.basket, x.p.ideal, x.p.options).map((d) => ({ id: d.id, name: d.name, ideal_qty: x.p.ideal.lines.find((l) => l.id === d.id)?.qty ?? 0, got_qty: fit.basket.lines.find((l) => l.id === d.id)?.qty ?? 0, cost: rupees(d.costPaise), reason: d.reason })),
+    cash_limited: fit.basket.costPaise < fit.asked.costPaise,
+    dropped: droppedFrom(fit.basket, x.p.ideal, x.p.options, fit.asked).map((d) => ({ id: d.id, name: d.name, ideal_qty: x.p.ideal.lines.find((l) => l.id === d.id)?.qty ?? 0, got_qty: fit.basket.lines.find((l) => l.id === d.id)?.qty ?? 0, cost: rupees(d.costPaise), reason: d.reason })),
     ideal: { spend: rupees(x.p.ideal.costPaise), expected_profit: rupees(x.p.ideal.profitPaise) },
     metrics: x.metrics(sim),
     cash_path: band(sim),
@@ -283,16 +308,25 @@ export async function runWhatIf(action: Scenario): Promise<WhatIf> {
     };
   }
 
-  const scenario = action.type === "withdraw" ? { withdrawalPaise: Math.round(action.amount * 100) } : { supplier: { name: "Supplier", amountPaise: Math.round(action.amount * 100), inDays: action.day }, late: { days: action.delay_days } };
+  // "Mohan ka payment late hoga": only Mohan pays late, and he is not on the list of people to call.
+  // A first name two customers share ("Mohan"): both are treated as late, and neither is called.
+  const late = action.type === "supplier_demand" && action.customer ? matching(x.shop.customers, action.customer) : [];
+  const scenario = action.type === "withdraw" ? { withdrawalPaise: Math.round(action.amount * 100) } : { supplier: { name: "Supplier", amountPaise: Math.round(action.amount * 100), inDays: action.day }, late: { days: action.delay_days, customerIds: late.map((c) => c.id) } };
+  const asker = action.type === "supplier_demand" ? (supplierName(x.shop, action.supplier) ?? "the supplier") : "the supplier";
   const sim = await getSimulation(null, scenario, action.type === "supplier_demand");
   const arrivals = x.arrivalsOf(sim.runs.planned);
   const before = x.metrics(x.run(sim.runs.beforeInput, arrivals)), after = x.metrics(x.run(sim.runs.afterInput, arrivals));
   const notes = action.type === "supplier_demand"
-    ? [`${inrText(action.amount)} due in ${action.day} day(s); collections slip by ${action.delay_days} days.`, `Cash-out risk goes ${pct(before.p_cashout)} -> ${pct(after.p_cashout)}; worst-case gap ${inrText(after.cash_at_risk)}.`]
+    ? [`${inrText(action.amount)} due in ${action.day} day(s); ${late.length ? `${late.map((c) => c.name).join(" or ")} pays` : "collections slip by"} ${action.delay_days} days${late.length ? " late" : ""}.`, `Cash-out risk goes ${pct(before.p_cashout)} -> ${pct(after.p_cashout)}; worst-case gap ${inrText(after.cash_at_risk)}.`]
     : [`Taking out ${inrText(action.amount)}: cash-out risk goes ${pct(before.p_cashout)} -> ${pct(after.p_cashout)}.`];
   const rec = sim.recovery;
   const alt = rec && sim.runs.recoveryInput && sim.runs.recoveryBasket
-    ? { label: `Recovery plan: call ${rec.calls.slice(0, 3).map((c) => c.name).join(", ") || "customers who owe you"} for ${inrText(rupees(rec.expectPaise))} and ${rec.delayed.length ? `defer ${rec.delayed.slice(0, 4).map((d) => d.name).join(", ")}` : "keep buying as planned"}`, items: [] as Line[], metrics: x.metrics(x.run(sim.runs.recoveryInput, x.arrivalsOf(sim.runs.recoveryBasket))), liquidity_preserved: Math.round(rupees(rec.preservedPaise)) }
+    ? { label: `Recovery plan: ${[
+        rec.calls.length ? `call ${rec.calls.slice(0, 3).map((c) => c.name).join(", ")} for ${inrText(rupees(rec.expectPaise))}` : "",
+        rec.split ? (rec.split.nowPaise > 0 ? `pay ${asker} ${inrText(rupees(rec.split.nowPaise))} now and ${inrText(rupees(rec.split.restPaise))} on ${dayText(rec.split.restOn)}` : `ask ${asker} to wait until ${dayText(rec.split.restOn)}`) : "",
+        rec.delayed.length ? `defer ${rec.delayed.slice(0, 4).map((d) => d.name).join(", ")}` : "keep buying as planned",
+      ].filter(Boolean).join("; ")}`, items: [] as Line[], metrics: x.metrics(x.run(sim.runs.recoveryInput, x.arrivalsOf(sim.runs.recoveryBasket))), liquidity_preserved: Math.round(rupees(rec.preservedPaise)),
+        steps: { calls: rec.calls.slice(0, 3).map((c) => c.name), collect: Math.round(rupees(rec.expectPaise)), supplier: asker, split: rec.split ? { now: Math.round(rupees(rec.split.nowPaise)), rest: Math.round(rupees(rec.split.restPaise)), on: rec.split.restOn } : null, defer: rec.delayed.slice(0, 4).map((d) => d.name) } }
     : null;
   const verdict = action.type === "supplier_demand" ? (after.p_cashout > 0.1 ? "at-risk" : "ok") : after.p_cashout > before.p_cashout + 0.05 ? "no-go" : "go";
   return { verdict, before, after, notes, alternative: alt, recommend: alt && (verdict === "no-go" || verdict === "at-risk") ? alt.label : undefined };

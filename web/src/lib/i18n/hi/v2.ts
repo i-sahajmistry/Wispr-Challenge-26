@@ -233,4 +233,6 @@ export const v2: Record<string, string> = {
   "Record by voice": "बोलकर दर्ज करें",
   "Sales, credit, repayments, goods received, stock counts, expenses, supplier payments, new customers and products, price changes. You always see a preview before anything is saved, and the last entry can be undone.": "बिक्री, उधार, वापसी, आया माल, स्टॉक की गिनती, खर्च, सप्लायर को भुगतान, नए ग्राहक और सामान, दाम बदलना। सेव होने से पहले आपको हमेशा झलक दिखती है, और आख़िरी एंट्री वापस ली जा सकती है।",
   "Next 7 days": "अगले 7 दिन",
+  "Less than your budget, so cash still covers the bills coming up.": "बजट से कम, ताकि आने वाले बिलों के लिए पैसा बचा रहे।",
+  "Not safely right now: buying would leave cash short for the bills coming up. Collect udhaar first.": "अभी सुरक्षित नहीं: ख़रीदने से आने वाले बिलों के लिए पैसा कम पड़ेगा। पहले उधार वसूलिए।",
 };

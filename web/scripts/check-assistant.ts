@@ -3,7 +3,7 @@
 import { parseTextWithRules, quickAnswer, wasSaid, type Intent, type IntentName, type Item } from "../src/lib/assistant/intent";
 import { customerEntry, productEntry, resolve, supplierEntry, type Catalog } from "../src/lib/assistant/resolve";
 import { splitOperations } from "../src/lib/assistant/compound";
-import { stockBought, verifyEntry } from "../src/lib/assistant/verify";
+import { namedProductsOnly, stockBought, verifyEntry } from "../src/lib/assistant/verify";
 import { capabilitiesFor, examplesFor } from "../src/lib/examples";
 import { saySizes } from "../src/lib/speech/hinglish";
 import { CUSTOMERS, PRODUCTS, SUPPLIERS } from "../src/lib/db/seed-data";
@@ -356,6 +356,11 @@ for (const [text, n] of splits) {
   for (const [text, from, to, products] of cases) {
     const got = stockBought(plan(from, products), text, catalog);
     check(got.intent === to, `buying: "${text}" stays/becomes ${to}`, got.intent);
+  }
+  // The model sometimes adds a product to "what should I buy with ₹10,000": only products actually named stay.
+  for (const [text, keep] of [["10000 mein kya kharidun?", false], ["what should I buy with 5000", false], ["cheeni khareedna hai", true], ["uska kitna lun?", true]] as [string, boolean][]) {
+    const got = namedProductsOnly(plan("purchase_plan", ["Cheeni (loose)"]), text, catalog);
+    check(got.products.length > 0 === keep, `buying: "${text}" ${keep ? "keeps its product" : "drops a product nobody named"}`, got.products.join(", "));
   }
   for (const [text, intent, items] of [["I purchased cheeni for inventory", "add_stock", [["Cheeni (loose)", null]]], ["bought sugar for the shop", "add_stock", [["Cheeni (loose)", null]]], ["Rahul bought 2 kg cheeni", "record_sale", [["Cheeni (loose)", 2]]]] as [string, IntentName, [string, number | null][]][]) {
     const got = parseTextWithRules(text, catalog);

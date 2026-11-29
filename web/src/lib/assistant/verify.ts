@@ -31,6 +31,17 @@ export function stockBought(intent: Intent, text: string, catalog: Catalog): Int
   return { ...intent, intent: "add_stock", items, products: items.map((i) => i.name), amount_rupees: null, expense_category: null };
 }
 
+/** "10000 mein kya kharidun?": the whole shop's basket. The model sometimes adds a product nobody named. */
+const WHOLE_BASKET = /\b(kya kharid\w*|kya khareed\w*|kya lun|kya mangau\w*|what (?:should i |to )?(?:buy|order)|budget)\b/;
+
+/** A question about what to buy keeps a product only if it was named in this message. */
+export function namedProductsOnly(intent: Intent, text: string, catalog: Catalog): Intent {
+  if (intent.intent !== "purchase_plan" && intent.intent !== "restock_suggestions") return intent;
+  if (!intent.products.length || findMentions(text, catalog.products).length) return intent;
+  if (intent.amount_rupees == null && !WHOLE_BASKET.test(normalize(text))) return intent; // "uska kitna lun?": a follow-up about the last product
+  return { ...intent, products: [] };
+}
+
 export function verifyEntry(intent: Intent, text: string, userText: string, catalog: Catalog): Intent {
   intent = stockBought(intent, text, catalog);
   // The model sometimes lists even one payer under `payments`: that is just the customer and the amount.
