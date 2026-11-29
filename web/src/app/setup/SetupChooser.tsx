@@ -56,7 +56,13 @@ export default function SetupChooser(props: Props) {
           <span className="flex h-14 w-14 items-center justify-center rounded-full bg-brand text-white"><MicIcon size={30} /></span>
           <span className="text-2xl font-bold">{t("Talk to set up")}</span>
           <span className="rounded-full bg-brand px-3 py-0.5 text-sm font-semibold text-white">{t("Fastest")}</span>
-          <span className="text-base text-muted">{props.voiceAvailable ? t("Tap the mic once, then just talk: shop name, city, products, cash, costs. I write it down and you approve before anything is saved.") : t("The voice assistant is not set up on this server yet.")}</span>
+          {props.voiceAvailable ? (
+            <span className="text-base text-muted">{t("Tap the mic once, then just talk: shop name, city, products, cash, costs. I write it down and you approve before anything is saved.")}</span>
+          ) : (
+            <span role="status" className="rounded-lg bg-warn-soft px-3 py-2 text-base font-semibold text-warn">
+              ⚠ {t("Key not set: {name}. Voice setup is off, so use the form. To turn it on, add the key to {file} and restart the server.", { name: "ANTHROPIC_API_KEY", file: "web/.env.local" })}
+            </span>
+          )}
         </button>
         <button type="button" onClick={() => setMode("form")} className={`${card} border-line bg-card hover:border-brand`}>
           <span className="flex h-14 w-14 items-center justify-center rounded-full bg-page text-2xl" aria-hidden="true">📝</span>

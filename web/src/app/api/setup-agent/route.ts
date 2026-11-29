@@ -34,7 +34,7 @@ export async function POST(request: Request) {
     console.error("setup agent: invalid request:", JSON.stringify(parsed.error.issues.slice(0, 3)));
     return Response.json({ error: "Invalid request." }, { status: 400 });
   }
-  if (!agentConfigured()) return Response.json({ error: "The voice assistant is not set up on this server.", unavailable: true }, { status: 503 });
+  if (!agentConfigured()) return Response.json({ error: "Key not set: ANTHROPIC_API_KEY. Voice setup is off on this server.", unavailable: true }, { status: 503 });
   const { locale, awaitingConfirm } = parsed.data;
   const messages = parsed.data.messages.filter((m) => m.content.trim());
   if (!messages.some((m) => m.role === "user")) return Response.json({ error: "Invalid request." }, { status: 400 });

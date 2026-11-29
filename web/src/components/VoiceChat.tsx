@@ -437,6 +437,19 @@ export default function VoiceChat({
         {controls(false)}
       </div>
       {recording && voice.liveText && <p className="w-full rounded-xl border border-line bg-card p-3 text-lg">{voice.liveText}</p>}
+      {!providers.sarvamKeySet && !sarvam.key && (
+        <div role="status" data-testid="key-not-set" className="flex flex-col gap-1 rounded-xl border border-amber-200 bg-warn-soft p-3 text-sm text-warn sm:text-base">
+          <p className="font-bold">⚠ {t("Key not set: Sarvam API key")}</p>
+          <p>{t("Voice runs in basic mode: your browser's speech recognition and keyword matching. Everything else works.")}</p>
+          <p>
+            {t("To turn on Sarvam voice, add {name} to {file} and restart the server, or", { name: "SARVAM_API_KEY", file: "web/.env.local" })}{" "}
+            <Link href="/settings" className="font-semibold underline">
+              {t("paste your key in Voice settings")}
+            </Link>
+            .
+          </p>
+        </div>
+      )}
       {messages.length === 0 && suggestions.length > 0 && (
         <div aria-label={t("Try saying")} className="flex flex-wrap items-center gap-2 border-t border-emerald-100 pt-3">
           <p className="text-sm font-semibold text-muted">{t("Try saying:")}</p>

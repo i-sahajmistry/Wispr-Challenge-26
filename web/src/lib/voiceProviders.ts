@@ -10,6 +10,8 @@ export type VoiceProviders = {
   sarvamModel: string;
   /** "sarvam": natural voices are available with the server's key. */
   tts: "sarvam" | "browser";
+  /** Whether SARVAM_API_KEY is set on the server (never the key itself). */
+  sarvamKeySet: boolean;
 };
 
 export function voiceProviders(): VoiceProviders {
@@ -19,5 +21,6 @@ export function voiceProviders(): VoiceProviders {
     llm: config.llm === "openai-compatible" ? config.llmModel : config.llm === "sarvam" ? config.sarvamLlmModel : config.llm,
     sarvamModel: config.sarvamLlmModel,
     tts: config.sarvamKey && config.stt !== "browser" ? "sarvam" : "browser",
+    sarvamKeySet: Boolean(config.sarvamKey),
   };
 }

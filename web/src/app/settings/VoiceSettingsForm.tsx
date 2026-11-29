@@ -120,6 +120,12 @@ export default function VoiceSettingsForm({ providers }: { providers: VoiceProvi
 
       <Card className="flex flex-col gap-4">
         <h2 className="text-lg font-bold">Sarvam AI key</h2>
+        {!providers.sarvamKeySet && !sarvam.key && (
+          <p role="status" className="rounded-xl bg-warn-soft p-3 text-base text-warn">
+            <strong>⚠ Key not set:</strong> this server has no <code>SARVAM_API_KEY</code>, so speech uses the browser and answers use keyword matching.
+            Paste your key below, or add it to <code>web/.env.local</code> (<code>web/.env</code> for Docker) and restart the server.
+          </p>
+        )}
         <SarvamKeyPanel activeKey={sarvam.key} remembered={sarvam.remembered} onSave={sarvam.save} onClear={sarvam.clear} />
         <p className="text-base text-faint">
           {sarvam.key
