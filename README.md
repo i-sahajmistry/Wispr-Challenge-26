@@ -31,6 +31,8 @@ Without keys the app still works end to end:
 
 Copy `web/.env.example` to `web/.env.local` and set `SARVAM_API_KEY` (from https://dashboard.sarvam.ai). That turns on Sarvam speech-to-text, the Sarvam LLM for understanding, and Sarvam text-to-speech for replies. A visitor can also paste their own Sarvam key in the app (Voice settings); it's used for their requests only and never stored on the server.
 
+Optional: `ANTHROPIC_API_KEY` turns on **voice shop setup** (talk through opening a shop). Without it, shop setup uses the five-step form.
+
 ### Docker
 
 ```bash
@@ -67,8 +69,9 @@ Stop the dev server first (the local database is single-process). To reset a dep
 ### The engines (`web/src/lib/engine/`)
 
 - **Profit** (`profit.ts`, `books.ts`): P&L from bills with item-level cost; fixed monthly costs spread per day; cash and bank derived from entries, never stored.
-- **Demand** (`demand.ts`, `seasonality.ts`): per-product daily forecast with weekday, salary-week and festival effects learned from sales, days with an empty shelf left out, damped trend, and an error band. Gives run-out dates, order quantities in whole packs (to the delivery after next, plus safety stock), overstock and FIFO expiry risk. Backtested on held-out days: about 45% closer than "same as last week" (the exact figure is printed by `engine:check`).
+- **Demand** (`demand.ts`, `seasonality.ts`): per-product daily forecast with weekday, salary-week and festival effects learned from sales, days with an empty shelf left out, damped trend, and an error band. Gives run-out dates, order quantities in whole packs (to the delivery after next, plus safety stock), overstock and FIFO expiry risk. Backtested on the last two weeks of held-out days: 59% average error against 95% for "same as last week", about 38% closer (`engine:check` prints the current figure).
 - **Cash** (`cashflow.ts`): day-by-day projection of sales paid now, each customer's own repayment pace, supplier bills on their due dates, rent and salary, expenses, the owner's weekly withdrawal, and future restocking on each supplier's credit terms. A pessimistic line assumes slow sales and half the collections.
+- **Risk** (`montecarlo.ts`, `advice.ts`): a Monte Carlo over the next weeks, with negative-binomial demand per product (capped by what is on the shelf), lognormal repayment delays with a chance of default per customer, a store-wide shock, and base-stock restocking. It gives the chance of running out of cash, cash at risk and a 0–100 survival score, before and after a what-if.
 - **Purchase optimizer** (`optimizer.ts`, `plan.ts`): each pack of each product is valued as the extra expected sales it makes possible × margin (plus goodwill for essentials), minus expiry, slow stock and money cost. An exact multiple-choice knapsack (dynamic programming in ₹10 steps, checked against brute force) picks the best mix. A liquidity loop cuts the budget until cash stays above a 3-day cushion until the order's bills are paid.
 - **Decisions and what-ifs** (`decisions.ts`, `scenario.ts`, `simulate.ts`): the morning briefing, shocks applied to the cash projection, Recover (collection calls counted at half, then a re-planned basket), and distributor offers (discount vs stock that won't sell within a month, with the largest safe part order).
 
