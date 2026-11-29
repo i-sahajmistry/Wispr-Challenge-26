@@ -16,6 +16,11 @@ export type NewProduct = {
   minStock?: number;
   aliases?: string[];
   supplierId?: string | null;
+  packSize?: number;
+  shelfLifeDays?: number | null;
+  essential?: boolean;
+  /** Onboarding only: the selling price (0) is set later, on the first sale. */
+  allowUnpriced?: boolean;
 };
 
 /** Two active products with the same name would make voice entries ambiguous. */
@@ -34,7 +39,7 @@ export async function addProduct(ex: Executor, input: NewProduct) {
   const name = input.name.trim();
   if (!name) throw new ServiceError("invalid", "Product name is required.");
   await assertNameFree(ex, name);
-  assertPositivePaise(input.sellingPricePaise, "Selling price");
+  if (!(input.allowUnpriced && input.sellingPricePaise === 0)) assertPositivePaise(input.sellingPricePaise, "Selling price");
   assertPositivePaise(input.purchasePricePaise, "Purchase price");
   const openingQty = roundQty(input.openingQty ?? 0);
   if (openingQty < 0) throw new ServiceError("invalid", "Opening stock cannot be negative.");
@@ -48,9 +53,13 @@ export async function addProduct(ex: Executor, input: NewProduct) {
         unit: input.unit,
         purchasePricePaise: input.purchasePricePaise,
         sellingPricePaise: input.sellingPricePaise,
-        minStock: input.minStock ?? 0,
+        // ponytail: no reorder level given -> 30% of opening stock; the owner can change it later.
+        minStock: input.minStock || roundQty(openingQty * 0.3),
         aliases: cleanAliases(input.aliases),
         supplierId: input.supplierId ?? null,
+        packSize: input.packSize ?? 1,
+        shelfLifeDays: input.shelfLifeDays ?? null,
+        essential: input.essential ?? false,
       })
       .returning();
     if (openingQty > 0) await moveStock(tx, { productId: product.id, change: openingQty, reason: "opening" });
@@ -74,8 +83,10 @@ export async function moveStock(
     .returning({ quantity: products.quantity, name: products.name, unit: products.unit });
   if (!row) throw new ServiceError("not_found", "Product not found.");
   if (row.quantity < 0) {
-    throw new ServiceError("insufficient_stock", `Only ${roundQty(row.quantity - change)} ${row.unit} of ${row.name} in stock.`, {
+    throw new ServiceError("insufficient_stock", "Only {available} {unit} of {name} in stock.", {
       available: roundQty(row.quantity - change),
+      unit: row.unit,
+      name: row.name,
     });
   }
   await tx.insert(inventoryMovements).values({
@@ -89,7 +100,7 @@ export async function moveStock(
   return roundQty(row.quantity);
 }
 
-/** "10 kilo cheeni stock mein add karo" (stock received outside a recorded purchase). */
+/** "Add 10 kg sugar to stock" (stock received outside a recorded purchase). */
 export async function addStock(ex: Executor, input: { productId: string; quantity: number; note?: string }) {
   assertPositiveQty(input.quantity);
   return ex.transaction((tx) =>
@@ -97,7 +108,7 @@ export async function addStock(ex: Executor, input: { productId: string; quantit
   );
 }
 
-/** "Doodh 2 litre kam kar do" (damage, own use, counting correction). */
+/** "Reduce milk by 2 litres" (damage, own use, counting correction). */
 export async function reduceStock(ex: Executor, input: { productId: string; quantity: number; note?: string }) {
   assertPositiveQty(input.quantity);
   return ex.transaction((tx) =>
@@ -105,7 +116,7 @@ export async function reduceStock(ex: Executor, input: { productId: string; quan
   );
 }
 
-/** "Maggi asal mein 10 hai": set stock to a counted quantity (writes the difference as an adjustment). */
+/** "Maggi is actually 10": set stock to a counted quantity (writes the difference as an adjustment). */
 export async function setStock(ex: Executor, input: { productId: string; quantity: number; note?: string }) {
   const target = roundQty(input.quantity);
   if (!Number.isFinite(target) || target < 0) throw new ServiceError("invalid", "Stock cannot be negative.");

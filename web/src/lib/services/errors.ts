@@ -1,11 +1,14 @@
 /** A business-rule failure the user can fix (shown and spoken as-is). */
 export class ServiceError extends Error {
+  /** The English sentence with {placeholders}; actions translate it, then fill it from `details`. */
+  template: string;
   constructor(
     public code: "not_found" | "invalid" | "insufficient_stock" | "overpayment" | "inactive",
-    message: string,
+    template: string,
     public details: Record<string, unknown> = {},
   ) {
-    super(message);
+    super(template.replace(/\{(\w+)\}/g, (m, k: string) => (k in details ? String(details[k]) : m)));
+    this.template = template;
   }
 }
 

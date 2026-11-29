@@ -1,98 +1,83 @@
 # Dukaan CFO
 
-**Every shop deserves a CFO.** Dukaan CFO is a voice-first financial decision engine for Indian kirana shops. The owner speaks in Hindi, Hinglish or English, and gets answers to four questions:
+A money manager for kirana shops. The **web app** (`web/`, Next.js) records sales, stock and udhaar by voice or text and keeps the books. The **decision engine** (`engine/` + `api.py`, Python) turns those books into forecasts, a cash-constrained buying plan, what-if simulations and a morning briefing.
 
-- **What did I really earn today?** Profit after the cost of goods, rent, salary and electricity, not just sales.
-- **How much cash can I spend?** Drawer and bank now, and every night for the next 7, 15 or 30 days.
-- **What should I buy with it?** The most profitable basket for a budget that still leaves cash for upcoming bills.
-- **What should I do next?** Today's 3–5 most valuable actions, and a plan when something goes wrong ("Sharma kal ₹8,000 maang raha hai").
+**Principle: the LLM never calculates financial truth.** Ledger and P&L are deterministic code. Forecasts, Monte Carlo and the optimizer are deterministic code. The assistant maps a question to an engine call and fills a template with the engine's numbers.
 
-**Live demo:** https://wispr-challenge-26-web.vercel.app
-
-## The one rule: the LLM never calculates money
-
-Profit, cash, stock, forecasts and purchase plans come from deterministic, tested TypeScript code. The LLM (Sarvam `sarvam-105b`) only turns what the owner said into a small JSON intent, and every reply is a template filled with the engine's numbers. Entries (sales, udhaar, stock, payments, expenses) are shown as a preview and saved only after the owner says "haan".
-
-## Quick start (no keys needed)
-
-```bash
-cd web
-npm install
-npm run dev
+```
+ web/ (Next.js, Postgres/PGlite)                     engine/ (Python, stateless)
+ books, voice, pages  ──snapshot of the books──►  forecast → cash-at-risk → optimizer → advisor
+ /forecast /plan /simulate, Home briefing, assistant  ◄──── decisions (rupees) ────  POST /v1/*
 ```
 
-Open http://localhost:3000. The first visit creates a local database (PGlite, in `web/.data/`) and fills it with three months of history for a demo shop, Gupta Kirana Store in Lucknow.
-
-Without keys the app still works end to end:
-- typed questions and entries are understood by a keyword parser (try "Aaj kya karna chahiye?", "10000 mein kya kharidun?", "Sharma kal 8000 maang raha hai")
-- the browser's speech recognition handles the mic, where the browser supports it
-
-### With keys (better voice)
-
-Copy `web/.env.example` to `web/.env.local` and set `SARVAM_API_KEY` (from https://dashboard.sarvam.ai). That turns on Sarvam speech-to-text, the Sarvam LLM for understanding, and Sarvam text-to-speech for replies. A visitor can also paste their own Sarvam key in the app (Voice settings); it's used for their requests only and never stored on the server.
-
-### Docker
+## Run
 
 ```bash
-docker compose up --build
+./start.sh            # engine (:8000) + web app (:3000), waits until both answer
+./start.sh status     # what is running and where
+./start.sh stop       # stops both (and only ours); frees the ports
+./start.sh restart | logs
 ```
 
-### Reset the demo data
+If a port is taken by something else, the next free one is used and the web app is pointed at the engine for you (WEB_PORT / ENGINE_PORT override the defaults). If another process holds the local database (PGlite is single-process) the script says which pid instead of corrupting it. First run installs web deps (`npm install --before=2026-11-13`), uses `.tools/node20` if present, and loads the demo shop "Gupta Kirana Store" (57 products, ~3 months of sales, udhaar, suppliers).
 
-The demo history is generated relative to today, so reset it before a demo:
+Manual route: `pip install numpy scipy fastapi uvicorn anthropic pytest`, `uvicorn api:app --port 8000`, then in `web/`: `npm install --before=2026-11-13 && npm run dev:webpack`.
 
-```bash
-cd web
-npm run db:reset
-```
+## Using it
 
-Stop the dev server first (the local database is single-process). To reset a deployed Postgres (e.g. Neon), run the same command with `DATABASE_URL` set to that database.
+The app starts **empty**: the first screen is shop onboarding (5 steps: shop, products from a kirana starter catalogue, suppliers, opening cash and monthly bills). "Try the demo shop" on that screen loads Gupta Kirana Store (57 products, ~3 months of sales, credit, suppliers, a few dead-stock items) instead. `npm run db:empty` goes back to zero; `npm run db:reset` reseeds the demo. Language: **English** by default, switch to **हिन्दी** (Devanagari) at the top of the menu.
 
-## What's inside
-
-| Page | What it answers |
+| Screen | What you do there (all writes go to the local PGlite database) |
 |---|---|
-| **Home** | Yesterday's profit, cash, udhaar, low stock, and "Aaj kya karein": today's top actions ranked by rupees × urgency |
-| **Profit** (`/profit`) | Day / week / month P&L: sales, cost of goods, gross margin, share of fixed costs, net profit; drawer and bank reconciliation |
-| **Forecast** (`/forecast`) | Cash each night for 7 / 15 / 30 days (expected and pessimistic), bills due, what runs out before the next delivery, money stuck in extra stock, expiry risk |
-| **Purchase plan** (`/plan`) | "I have ₹10,000, what should I buy?": the best basket per supplier with delivery and payment dates, what was left out and why, and the safe budget |
-| **What if…?** (`/simulate`) | A supplier asking early, late udhaar, slow sales, money taken out; **Recover** says whom to call for udhaar and re-plans the purchase, with cash preserved |
-| **Bolo** (`/assistant`) | The voice copilot for all of the above, plus voice entries |
+| **Sell** | Counter billing: tap products, cash / UPI / credit / part-credit. Credit needs the customer's **name and mobile** (pick one, or add a new one right there). |
+| **Inventory** | Value, items **needing reorder** (with a suggested order in whole packs and its cost), **out of stock**, **dead stock** (no sale in 30+ days) and **slow movers** (90+ days of cover), with the cash tied up in each. Add products, goods received (books the supplier bill), count the shelf, change prices. |
+| **Customers** | Credit ledger per customer, record repayments, add customers (mobile required). |
+| **Expenses** | Record expenses (cash drawer or bank), pay monthly bills (rent, salary, electricity) and supplier dues, monthly breakdown by type. Everything flows into profit and cash. |
+| **Reports** | One page tying it together: sales, expenses, net profit, cash, credit to collect, owed to suppliers, inventory and dead stock, a "needs your attention" list, best sellers, and links into Profit & Cash, Daily report, Forecast, What to Buy, What If and My Day (the open-to-close day routine). |
 
-### The engines (`web/src/lib/engine/`)
+Forecast, plan, simulate and the briefing need 7 trading days of sales; a new shop sees a "getting to know your shop" card until then.
 
-- **Profit** (`profit.ts`, `books.ts`): P&L from bills with item-level cost; fixed monthly costs spread per day; cash and bank derived from entries, never stored.
-- **Demand** (`demand.ts`, `seasonality.ts`): per-product daily forecast with weekday, salary-week and festival effects learned from sales, days with an empty shelf left out, damped trend, and an error band. Gives run-out dates, order quantities in whole packs (to the delivery after next, plus safety stock), overstock and FIFO expiry risk. Backtested on held-out days: about 37% closer than "same as last week".
-- **Cash** (`cashflow.ts`): day-by-day projection of sales paid now, each customer's own repayment pace, supplier bills on their due dates, rent and salary, expenses, the owner's weekly withdrawal, and future restocking on each supplier's credit terms. A pessimistic line assumes slow sales and half the collections.
-- **Purchase optimizer** (`optimizer.ts`, `plan.ts`): each pack of each product is valued as the extra expected sales it makes possible × margin (plus goodwill for essentials), minus expiry, slow stock and money cost. An exact multiple-choice knapsack (dynamic programming in ₹10 steps, checked against brute force) picks the best mix. A liquidity loop cuts the budget until cash stays above a 3-day cushion until the order's bills are paid.
-- **Decisions and what-ifs** (`decisions.ts`, `scenario.ts`, `simulate.ts`): the morning briefing, shocks applied to the cash projection, Recover (collection calls counted at half, then a re-planned basket), and distributor offers (discount vs stock that won't sell within a month, with the largest safe part order).
+## What the engine adds to the app
 
-### Voice
+| Where | What the owner gets | Engine call |
+|---|---|---|
+| **Home** | Survival score and 3–5 ranked actions, each with the rupees at stake (collect these overdue customers first, buy this basket, don't restock that, you can safely withdraw ₹X) | `/v1/briefing` |
+| **/forecast** | 30-day cash fan chart (likely line, 80% band, red days where cash may run out), dues calendar, per-product 7-day demand range and stock-out date | `/v1/forecast` |
+| **/plan** | "I have ₹10,000": the basket with the best expected profit within budget, what was left out and why, ideal-vs-budget comparison, cash left | `/v1/plan` |
+| **/simulate** | Supplier wants ₹8,000 tomorrow while collections slip; distributor offers 10% off ₹20,000; withdraw ₹15,000: cash-out risk before/after, plus a **recovery plan** | `/v1/whatif` |
+| **Assistant** | "Aaj kya karna chahiye?", "10000 mein kya kharidun?", "Sharma kal 8000 maang raha hai", "Kitna paisa nikal sakta hoon?", "Kisse paise lene hain?", "Cheeni kab khatam hogi?" | all of the above |
 
-Speech → text (Sarvam Saaras, or the browser) → intent JSON (Sarvam LLM, or keywords) → engines → a Hinglish or English reply, spoken back (Sarvam Bulbul). Questions include sales, profit, cash, udhaar, stock, run-out dates, what to order, the purchase plan, today's actions, whom to collect from, and what-ifs. Entries include sales with items, udhaar and repayments, stock received (with credit days), stock corrections, supplier payments, expenses, money taken home, product changes, and undoing the last entry.
+Also available from the engine: `/v1/collections` (who owes what, how late versus their own usual) and `/v1/credit` (per-customer default risk and udhaar limit).
 
-## Checks
+## How the engine works
+
+| Module | Role |
+|---|---|
+| `engine/snapshot.py` | `SnapshotShop`: a live shop (JSON from `web/src/lib/engine/snapshot.ts`) behind the same interface as the simulator |
+| `engine/forecast.py` | Per-product NB regression (weekday, salary week, festivals, recency-weighted), EM correction for stock-out-censored demand, TSB for slow movers, predictive quantiles |
+| `engine/cash.py` | **Cash-at-Risk** Monte Carlo: stock-capped sales, each udhaar repaid on its own customer's lag with default risk, supplier dues, rent/salary, base-stock restocking. Gives P10/P50/P90 cash, P(cash-out), safe withdrawal, credit limits |
+| `engine/optimize.py` | Newsvendor marginal value per unit (margin vs carrying cost vs expiry; essentials weigh stock-outs 4x); greedy by value per rupee is optimal within one unit and tested against an MILP; whole packs; supplier minimums and schemes as discrete options |
+| `engine/advisor.py` | Briefing, what-if with recovery, survival score. `base_decision()` is the basket the owner would actually buy within the safe budget (cash minus 7 days of dues and costs) |
+| `engine/sim.py`, `backtest.py` | Synthetic kirana economy and the backtest harness |
+
+## Tests
 
 ```bash
+python -m pytest tests -q          # ledger conservation, optimizer vs MILP, forecast calibration, safe withdrawal, budget never exceeded, grounding
 cd web
-npm run engine:check     # P&L identities, demand backtest, cash identities, optimizer vs brute force, what-ifs, briefing
-npm run assistant:check  # name matching, keyword parser, entry repairs, new CFO questions
-npm run db:check         # stock and balances reconcile after the seed (stop the dev server first)
-npx tsc --noEmit && npm run lint
+npm run engine:remote              # web ↔ engine contract on the seeded database (stop `npm run dev` first: PGlite is single-process)
+npm run assistant:check            # includes the new engine intents
+npm run sales:check            # cash vs credit at the counter on a throwaway database
+npm run i18n:check             # every screen string has proper Devanagari Hindi
+npm run engine:check && npm run db:check && npx tsc --noEmit && npx eslint src scripts
 ```
 
-## Privacy and safety
+## Read this before quoting numbers
 
-- No audio is stored; speech is turned into text and discarded.
-- The app never asks for Aadhaar, OTPs, passwords or bank details.
-- Nothing is written without a confirmation, and each confirmed entry runs exactly once.
-- Keys live only in `web/.env.local` (git-ignored); the repo runs without any.
-
-## Stack
-
-Next.js 16 (App Router) and TypeScript, Tailwind, Drizzle ORM over PGlite locally or Neon Postgres when deployed, zod, Sarvam AI for speech and language. Deployed on Vercel.
-
-## Docs
-
-- [`docs/PLAN.md`](docs/PLAN.md): the implementation plan, scope and build log
-- [`docs/DEMO.md`](docs/DEMO.md): the 3-minute demo script
+- **Backtest (simulator, not real shops):** the engine's advantage is small in normal conditions (about +3% profit on training seeds, with a competent shopkeeper heuristic as baseline) and it **loses** in severe-margin scenarios (cost inflation, demand collapse), where both policies are insolvent anyway. A first version that gated purchases on cash-out risk lost money and was switched off for the autonomous policy; the engine's cash risk now drives advice and what-ifs, not automatic buying. Forecast accuracy is the clear win (7-day error 0.19 vs 0.27–0.29 for moving averages; 80% intervals cover about 78%).
+- On the live seeded shop the survival score is low (3/100) because several top sellers are out of stock; cash risk is 0%. The score combines both.
+- The recovery plan assumes a collection drive lands about 70% of the time and restocking runs 40% leaner; both are stated assumptions in `engine/cash.py` / `engine/advisor.py`.
+- Assumed, not learned: a customer's default-risk prior grows with how late they pay; festival dates are approximate; the credit-limit rule is a heuristic (`ponytail:` comments mark each).
+- The assistant's Claude/Sarvam paths were not exercised here (no keys); the keyword path was, end to end.
+- Not built: invoice OCR, UPI reconciliation, WhatsApp.
+- Environment notes: Next 16 needs Node >= 20.9. Tailwind runs through PostCSS (`web/postcss.config.mjs`) so it works under both Turbopack and webpack. `@anthropic-ai/sdk` is pinned to `^1.8.0` (the newest release before the install cutoff); `claude.ts` was not re-tested against it.

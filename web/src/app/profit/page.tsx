@@ -6,6 +6,8 @@ import { ArrowLeftIcon, ArrowRightIcon, ChartIcon, ReceiptIcon, WalletIcon } fro
 import { Card, CardHeader, Skeleton, StatCard } from "@/components/ui/kit";
 import { getPeriodBooks, type PeriodBooks } from "@/lib/engine/books";
 import { formatDate, formatRs as formatINR, formatShortDate } from "@/lib/format";
+import { getI18n } from "@/lib/i18n/server";
+import type { Locale, T } from "@/lib/i18n/core";
 import { addDays, addMonths, istDate } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Profit & Cash · Dukaan CFO" };
@@ -55,6 +57,7 @@ export default function ProfitPage({ searchParams }: PageProps<"/profit">) {
 
 async function Books({ searchParams }: { searchParams: PageProps<"/profit">["searchParams"] }) {
   await connection();
+  const { t, locale } = await getI18n();
   const today = istDate();
   const sp = await searchParams;
   const period: Period = sp.period === "week" || sp.period === "month" ? sp.period : "day";
@@ -65,19 +68,21 @@ async function Books({ searchParams }: { searchParams: PageProps<"/profit">["sea
   const label =
     period === "day"
       ? anchor === today
-        ? "Today so far"
+        ? t("Today so far")
         : anchor === addDays(today, -1)
-          ? `Yesterday, ${formatDate(noon(anchor))}`
-          : formatDate(noon(anchor))
-      : `${formatShortDate(noon(from))} – ${formatDate(noon(to))}${partial ? " · so far" : ""}`;
+          ? t("Yesterday, {date}", { date: formatDate(noon(anchor), locale) })
+          : formatDate(noon(anchor), locale)
+      : partial
+        ? t("{from} – {to} · so far", { from: formatShortDate(noon(from), locale), to: formatDate(noon(to), locale) })
+        : t("{from} – {to}", { from: formatShortDate(noon(from), locale), to: formatDate(noon(to), locale) });
   const next = shift(period, anchor, 1);
 
   const chips: { label: string; href: string; on: boolean }[] = [
-    { label: "Today", href: "/profit", on: period === "day" && anchor === today },
-    { label: "Yesterday", href: `/profit?day=${addDays(today, -1)}`, on: period === "day" && anchor === addDays(today, -1) },
-    { label: "This week", href: "/profit?period=week", on: period === "week" && from <= today && to >= today },
-    { label: "This month", href: "/profit?period=month", on: period === "month" && anchor.slice(0, 7) === today.slice(0, 7) },
-    { label: "Last month", href: `/profit?period=month&day=${addMonths(`${today.slice(0, 8)}01`, -1)}`, on: period === "month" && anchor.slice(0, 7) === addMonths(`${today.slice(0, 8)}01`, -1).slice(0, 7) },
+    { label: t("Today"), href: "/profit", on: period === "day" && anchor === today },
+    { label: t("Yesterday"), href: `/profit?day=${addDays(today, -1)}`, on: period === "day" && anchor === addDays(today, -1) },
+    { label: t("This week"), href: "/profit?period=week", on: period === "week" && from <= today && to >= today },
+    { label: t("This month"), href: "/profit?period=month", on: period === "month" && anchor.slice(0, 7) === today.slice(0, 7) },
+    { label: t("Last month"), href: `/profit?period=month&day=${addMonths(`${today.slice(0, 8)}01`, -1)}`, on: period === "month" && anchor.slice(0, 7) === addMonths(`${today.slice(0, 8)}01`, -1).slice(0, 7) },
   ];
   const navBtn = "flex min-h-12 items-center gap-2 rounded-xl border border-line bg-card px-4 text-base font-semibold hover:border-brand";
 
@@ -85,27 +90,27 @@ async function Books({ searchParams }: { searchParams: PageProps<"/profit">["sea
     <>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-bold leading-tight sm:text-[32px]">Profit &amp; Cash</h1>
+          <h1 className="text-[28px] font-bold leading-tight sm:text-[32px]">{t("Profit & Cash")}</h1>
           <p className="text-lg text-muted">{label}</p>
         </div>
-        <nav aria-label="Change period" className="flex flex-wrap gap-2">
+        <nav aria-label={t("Change period")} className="flex flex-wrap gap-2">
           {period === "day" && (
             <Link href={`/sales?day=${anchor}`} className={navBtn}>
-              <ReceiptIcon size={20} /> Bills
+              <ReceiptIcon size={20} /> {t("Bills")}
             </Link>
           )}
           <Link href={`/profit?period=${period}&day=${shift(period, anchor, -1)}`} className={navBtn}>
-            <ArrowLeftIcon size={20} /> Earlier
+            <ArrowLeftIcon size={20} /> {t("Earlier")}
           </Link>
           {next <= today && (
             <Link href={`/profit?period=${period}&day=${next}`} className={navBtn}>
-              Later <ArrowRightIcon size={20} />
+              {t("Later")} <ArrowRightIcon size={20} />
             </Link>
           )}
         </nav>
       </div>
 
-      <nav aria-label="Period" className="flex flex-wrap gap-2">
+      <nav aria-label={t("Period")} className="flex flex-wrap gap-2">
         {chips.map((c) => (
           <Link
             key={c.label}
@@ -118,51 +123,49 @@ async function Books({ searchParams }: { searchParams: PageProps<"/profit">["sea
         ))}
       </nav>
 
-      <Summary books={books} />
+      <Summary books={books} t={t} locale={locale} />
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <ProfitCard books={books} />
-        <MoneyCard books={books} />
+      <div className="grid gap-6 lg:grid-cols-2">
+        <ProfitCard books={books} t={t} />
+        <MoneyCard books={books} t={t} />
       </div>
 
-      <FixedCostsCard books={books} />
+      <FixedCostsCard books={books} t={t} locale={locale} />
     </>
   );
 }
 
-function Summary({ books }: { books: PeriodBooks }) {
+function Summary({ books, t }: { books: PeriodBooks; t: T; locale: Locale }) {
   const { pnl, money } = books;
   const cashNow = money.closing.cash + money.closing.bank;
   const cashChange = cashNow - (money.opening.cash + money.opening.bank);
   const loss = pnl.netProfitPaise < 0;
+  const v = { sales: formatINR(pnl.revenuePaise), net: formatINR(Math.abs(pnl.netProfitPaise)), change: formatINR(Math.abs(cashChange)), credit: formatINR(books.udhaarGivenPaise) };
+  const first = loss
+    ? cashChange >= 0 ? t("Sales were {sales}, but there is a real loss of {net}. Money in the cash drawer and bank went up by {change}.", v) : t("Sales were {sales}, but there is a real loss of {net}. Money in the cash drawer and bank went down by {change}.", v)
+    : cashChange >= 0 ? t("Sales were {sales}, and the real profit is {net}. Money in the cash drawer and bank went up by {change}.", v) : t("Sales were {sales}, and the real profit is {net}. Money in the cash drawer and bank went down by {change}.", v);
   return (
     <>
-      <section aria-label="Summary" className="grid gap-4 sm:grid-cols-3">
+      <section aria-label={t("Summary")} className="grid gap-4 sm:grid-cols-3">
         <StatCard
           icon={<ChartIcon size={30} />}
           tone={loss ? "red" : "green"}
-          label={loss ? "Net loss" : "Net profit (asli kamai)"}
+          label={loss ? t("Net loss") : t("Net profit")}
           value={formatINR(Math.abs(pnl.netProfitPaise))}
-          note={`after goods, rent, salary and costs${pnl.grossEstimated ? " · partly estimated" : ""}`}
+          note={pnl.grossEstimated ? t("after goods, rent, salary and costs · partly estimated") : t("after goods, rent, salary and costs")}
         />
-        <StatCard icon={<ReceiptIcon size={30} />} tone="blue" label="Sales (bikri)" value={formatINR(pnl.revenuePaise)} note={`${books.bills} bills · ${pnl.marginPct.toFixed(1)}% gross margin`} />
+        <StatCard icon={<ReceiptIcon size={30} />} tone="blue" label={t("Sales")} value={formatINR(pnl.revenuePaise)} note={t("{bills} bills · {margin}% gross margin", { bills: books.bills, margin: pnl.marginPct.toFixed(1) })} />
         <StatCard
           icon={<WalletIcon size={30} />}
           tone={cashChange < 0 ? "amber" : "green"}
-          label="Cash + bank at close"
+          label={t("Cash + bank at close")}
           value={formatINR(cashNow)}
-          note={`${cashChange >= 0 ? "↑" : "↓"} ${formatINR(Math.abs(cashChange))} in this period`}
+          note={cashChange >= 0 ? t("↑ {amount} in this period", { amount: formatINR(Math.abs(cashChange)) }) : t("↓ {amount} in this period", { amount: formatINR(Math.abs(cashChange)) })}
         />
       </section>
       <p className="rounded-2xl border border-line bg-card p-4 text-lg">
-        Sale <b className="num">{formatINR(pnl.revenuePaise)}</b> hui, lekin asli {loss ? "nuksaan" : "kamai"} <b className="num">{formatINR(Math.abs(pnl.netProfitPaise))}</b> hai.{" "}
-        Galle aur bank mein paisa <b className="num">{formatINR(Math.abs(cashChange))}</b> {cashChange >= 0 ? "badha" : "ghata"}
-        {books.udhaarGivenPaise > 0 && (
-          <>
-            , aur <b className="num">{formatINR(books.udhaarGivenPaise)}</b> naya udhaar gaya
-          </>
-        )}
-        .
+        {first}
+        {books.udhaarGivenPaise > 0 && <> {t("{credit} of new credit was given to customers.", v)}</>}
       </p>
     </>
   );
@@ -184,61 +187,62 @@ function Row({ label, value, strong, tone, note }: { label: string; value: numbe
   );
 }
 
-function ProfitCard({ books }: { books: PeriodBooks }) {
+function ProfitCard({ books, t }: { books: PeriodBooks; t: T }) {
   const p = books.pnl;
+  const margin = p.marginPct.toFixed(1);
   return (
     <Card>
-      <CardHeader icon={<ChartIcon size={24} className="text-brand-dark" />} title="Munafa (Profit)" />
+      <CardHeader icon={<ChartIcon size={24} className="text-brand-dark" />} title={t("Profit")} />
       <dl className="divide-y divide-line">
-        <Row label="Sales" value={p.revenuePaise} note="including udhaar sales" />
-        <Row label="Cost of goods sold" value={-p.cogsPaise} tone="muted" note="what the sold goods cost you" />
-        <Row label="Gross profit" value={p.grossProfitPaise} strong note={`${p.marginPct.toFixed(1)}% of sales${p.grossEstimated ? " · udhaar without items estimated" : ""}`} />
-        <Row label="Rent, salary, bijli (share)" value={-p.fixedAllocationPaise} tone="muted" note="monthly fixed costs spread over each day" />
-        <Row label="Running costs" value={-p.variableExpensesPaise} tone="muted" note="transport, packaging, repairs…" />
-        <Row label={p.netProfitPaise < 0 ? "Net loss" : "Net profit"} value={p.netProfitPaise} strong tone={p.netProfitPaise < 0 ? "red" : "green"} />
+        <Row label={t("Sales")} value={p.revenuePaise} note={t("including credit sales")} />
+        <Row label={t("Cost of goods sold")} value={-p.cogsPaise} tone="muted" note={t("what the sold goods cost you")} />
+        <Row label={t("Gross profit")} value={p.grossProfitPaise} strong note={p.grossEstimated ? t("{margin}% of sales · credit without items estimated", { margin }) : t("{margin}% of sales", { margin })} />
+        <Row label={t("Rent, salary, electricity paid")} value={-p.fixedAllocationPaise} tone="muted" note={t("counted on the day you pay them")} />
+        <Row label={t("Running costs")} value={-p.variableExpensesPaise} tone="muted" note={t("transport, packaging, repairs…")} />
+        <Row label={p.netProfitPaise < 0 ? t("Net loss") : t("Net profit")} value={p.netProfitPaise} strong tone={p.netProfitPaise < 0 ? "red" : "green"} />
       </dl>
     </Card>
   );
 }
 
-function MoneyCard({ books }: { books: PeriodBooks }) {
+function MoneyCard({ books, t }: { books: PeriodBooks; t: T }) {
   const { money } = books;
   const k = money.byKind;
   return (
     <Card>
-      <CardHeader icon={<WalletIcon size={24} className="text-sky-700" />} title="Paisa (Money)" href="/suppliers" linkLabel="Suppliers" />
+      <CardHeader icon={<WalletIcon size={24} className="text-sky-700" />} title={t("Money")} />
       <dl className="divide-y divide-line">
-        <Row label="Cash sales" value={money.byAccount.cash.sales} tone="green" />
-        <Row label="UPI sales" value={money.byAccount.bank.sales} tone="green" />
-        <Row label="Udhaar collected" value={k.repayments} tone="green" note="customers paying back" />
-        <Row label="Paid to suppliers" value={k.suppliers} />
-        <Row label="Rent, salary, bijli paid" value={k.fixed_costs} />
-        <Row label="Other expenses" value={k.expenses} />
-        {k.owner !== 0 && <Row label="Owner took home" value={k.owner} note="ghar kharch" />}
-        {k.other !== 0 && <Row label="Other" value={k.other} note="equipment, loans…" />}
-        <Row label="Galla (cash drawer)" value={money.closing.cash} strong note={`was ${formatINR(money.opening.cash)} at the start`} />
-        <Row label="Bank / UPI" value={money.closing.bank} strong note={`was ${formatINR(money.opening.bank)} at the start`} />
+        <Row label={t("Cash sales")} value={money.byAccount.cash.sales} tone="green" />
+        <Row label={t("UPI sales")} value={money.byAccount.bank.sales} tone="green" />
+        <Row label={t("Credit collected")} value={k.repayments} tone="green" note={t("customers paying back")} />
+        <Row label={t("Paid to suppliers")} value={k.suppliers} />
+        <Row label={t("Rent, salary, electricity paid")} value={k.fixed_costs} />
+        <Row label={t("Other expenses")} value={k.expenses} />
+        {k.owner !== 0 && <Row label={t("Owner took home")} value={k.owner} note={t("household expenses")} />}
+        {k.other !== 0 && <Row label={t("Other")} value={k.other} note={t("equipment, loans…")} />}
+        <Row label={t("Cash drawer")} value={money.closing.cash} strong note={t("was {amount} at the start", { amount: formatINR(money.opening.cash) })} />
+        <Row label={t("Bank / UPI")} value={money.closing.bank} strong note={t("was {amount} at the start", { amount: formatINR(money.opening.bank) })} />
       </dl>
       {books.udhaarGivenPaise > 0 && (
         <p className="mt-3 rounded-xl bg-warn-soft p-3 text-base text-warn">
-          {formatINR(books.udhaarGivenPaise)} of sales went on udhaar: counted in sales, but no money came in yet.
+          {t("{amount} of sales went on credit: counted in sales, but no money came in yet.", { amount: formatINR(books.udhaarGivenPaise) })}
         </p>
       )}
     </Card>
   );
 }
 
-function FixedCostsCard({ books }: { books: PeriodBooks }) {
+function FixedCostsCard({ books, t, locale }: { books: PeriodBooks; t: T; locale: Locale }) {
   if (!books.fixedCosts.length) return null;
   return (
     <Card>
-      <CardHeader icon={<ReceiptIcon size={24} className="text-warn-mark" />} title="Monthly fixed costs" />
+      <CardHeader icon={<ReceiptIcon size={24} className="text-warn-mark" />} title={t("Monthly fixed costs")} />
       <ul className="divide-y divide-line">
         {books.fixedCosts.map((f) => (
           <li key={f.id} className="flex items-center justify-between gap-3 py-3">
             <div className="min-w-0">
-              <p className="font-semibold">{f.title}</p>
-              <p className="text-base text-muted">Next due {formatDate(noon(f.nextDueOn))}</p>
+              <p className="font-semibold">{t(f.title)}</p>
+              <p className="text-base text-muted">{t("Next due {date}", { date: formatDate(noon(f.nextDueOn), locale) })}</p>
             </div>
             <p className="num shrink-0 text-lg font-bold">{formatINR(f.amountPaise)}</p>
           </li>

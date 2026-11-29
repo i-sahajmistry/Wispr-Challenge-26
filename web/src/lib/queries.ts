@@ -168,13 +168,24 @@ export type InventoryItem = {
   purchasePricePaise: number;
   sellingPricePaise: number;
   supplier: string | null;
+  supplierId: string | null;
+  packSize: number;
+  /** Units sold in the last 30 days. */
+  sold30: number;
+  /** When it last sold (null = never). */
+  lastSoldAt: string | null;
+  /** When stock first arrived; a product younger than 30 days is never called dead. */
+  firstStockedAt: string | null;
   aliases: string[];
 };
 
 export async function getInventory(): Promise<InventoryItem[]> {
   const r = await rows<Record<string, string | null>>(sql`
-    select p.id, p.name, p.category, p.unit, p.quantity, p.min_stock, p.purchase_price_paise, p.selling_price_paise, s.name as supplier,
-           array_to_string(p.aliases, '|') as aliases
+    select p.id, p.name, p.category, p.unit, p.quantity, p.min_stock, p.purchase_price_paise, p.selling_price_paise, s.name as supplier, p.supplier_id, p.pack_size,
+      array_to_string(p.aliases, '|') as aliases,
+      (select coalesce(sum(i.quantity), 0) from sale_items i join sales x on x.id = i.sale_id where i.product_id = p.id and x.created_at >= now() - interval '30 days') as sold30,
+      (select max(x.created_at) from sale_items i join sales x on x.id = i.sale_id where i.product_id = p.id) as last_sold,
+      (select min(m.created_at) from inventory_movements m where m.product_id = p.id) as first_stocked
     from products p left join suppliers s on s.id = p.supplier_id where p.is_active order by p.category, p.name`);
   return r.map((p) => ({
     id: p.id!,
@@ -186,8 +197,20 @@ export async function getInventory(): Promise<InventoryItem[]> {
     purchasePricePaise: n(p.purchase_price_paise),
     sellingPricePaise: n(p.selling_price_paise),
     supplier: p.supplier,
+    supplierId: p.supplier_id,
+    packSize: Math.max(1, n(p.pack_size)),
+    sold30: n(p.sold30),
+    lastSoldAt: p.last_sold ? new Date(p.last_sold).toISOString() : null,
+    firstStockedAt: p.first_stocked ? new Date(p.first_stocked).toISOString() : null,
     aliases: p.aliases ? p.aliases.split("|") : [],
   }));
+}
+
+export type SupplierRow = { id: string; name: string; creditDays: number; visitDays: number[] };
+
+export async function getSuppliers(): Promise<SupplierRow[]> {
+  const r = await rows<{ id: string; name: string; credit_days: number; visit_days: number[] }>(sql`select id, name, credit_days, visit_days from suppliers order by name`);
+  return r.map((x) => ({ id: x.id, name: x.name, creditDays: n(x.credit_days), visitDays: x.visit_days }));
 }
 
 export type CustomerRow = { id: string; name: string; phone: string | null; balancePaise: number; lastVisit: string | null; lastPayment: string | null };
@@ -309,12 +332,61 @@ export async function getBill(id: string) {
   };
 }
 
-export type SupplierRow = { id: string; name: string; phone: string | null; creditDays: number; owedPaise: number; overduePaise: number; advancePaise: number; nextDueOn: string | null; lastAt: string | null };
+export type RestockGroup = { supplierId: string; supplier: string; visitDays: number[]; creditDays: number; items: { name: string; unit: string; quantity: number; minStock: number; packSize: number }[] };
+
+/** Products below their reorder level, grouped by the supplier who sells them. */
+export async function getRestockBySupplier(): Promise<RestockGroup[]> {
+  const r = await rows<Record<string, string | number[]>>(sql`
+    select s.id as sid, s.name as supplier, s.visit_days, s.credit_days, p.name, p.unit, p.quantity, p.min_stock, p.pack_size
+    from products p join suppliers s on s.id = p.supplier_id
+    where p.is_active and p.quantity < p.min_stock
+    order by s.name, p.quantity / nullif(p.min_stock, 0), p.name`);
+  const groups = new Map<string, RestockGroup>();
+  for (const x of r) {
+    const g = groups.get(x.sid as string) ?? { supplierId: x.sid as string, supplier: x.supplier as string, visitDays: x.visit_days as number[], creditDays: n(x.credit_days), items: [] };
+    g.items.push({ name: x.name as string, unit: x.unit as string, quantity: n(x.quantity), minStock: n(x.min_stock), packSize: n(x.pack_size) });
+    groups.set(x.sid as string, g);
+  }
+  return [...groups.values()];
+}
+
+/** Real names from this shop's own books, for "try saying" hints (so a new shop never sees another shop's names). */
+export async function getExampleNames() {
+  const top = await rows<{ name: string }>(sql`
+    select p.name from products p where p.is_active
+    order by (select coalesce(sum(i.quantity), 0) from sale_items i where i.product_id = p.id) desc, p.name limit 2`);
+  const owing = await rows<{ name: string }>(sql`
+    select c.name from customers c order by coalesce((select sum(amount_paise) from customer_ledger l where l.customer_id = c.id), 0) desc, c.name limit 2`);
+  const short = (s: string) => s.split(/\s+/).slice(0, 2).join(" ");
+  return { product: short(top[0]?.name ?? "chawal"), product2: short(top[1]?.name ?? top[0]?.name ?? "doodh"), customer: short(owing[0]?.name ?? "Ramesh"), customer2: short(owing[1]?.name ?? owing[0]?.name ?? "Suresh") };
+}
+export type ExampleNames = Awaited<ReturnType<typeof getExampleNames>>;
+
+export type ExpenseRow = { id: string; at: string; category: string; amountPaise: number; description: string | null; method: string };
+
+/** Newest expenses first (rent, bills, transport...; supplier payments are separate: they are the cost of goods). */
+export async function getRecentExpenses(limit = 40): Promise<ExpenseRow[]> {
+  const r = await rows<Record<string, string | null>>(sql`
+    select id, created_at, category::text as category, amount_paise, description, method::text as method
+    from expenses order by created_at desc limit ${limit}`);
+  return r.map((e) => ({ id: e.id!, at: new Date(e.created_at!).toISOString(), category: e.category!, amountPaise: n(e.amount_paise), description: e.description, method: e.method! }));
+}
+
+/** Expenses by category for [start, end), biggest first. */
+export async function getExpenseBreakdown(start: Date, end: Date) {
+  const r = await rows<{ category: string; total: string }>(sql`
+    select category::text as category, sum(amount_paise) as total from expenses
+    where created_at >= ${iso(start)}::timestamptz and created_at < ${iso(end)}::timestamptz
+    group by category order by total desc`);
+  return r.map((x) => ({ category: x.category, totalPaise: n(x.total) }));
+}
+
+export type SupplierBalanceRow = { id: string; name: string; phone: string | null; creditDays: number; owedPaise: number; overduePaise: number; advancePaise: number; nextDueOn: string | null; lastAt: string | null };
 
 const OWED_SQL = sql`p.total_paise - p.paid_paise - coalesce((select sum(amount_paise) from supplier_payments x where x.purchase_id = p.id), 0)`;
 
 /** Every supplier with what the shop owes them, how much is overdue, and any advance paid. */
-export async function getSuppliers(now = new Date()): Promise<SupplierRow[]> {
+export async function getSupplierBalances(now = new Date()): Promise<SupplierBalanceRow[]> {
   const today = istDate(now);
   const r = await rows<Record<string, string | null>>(sql`
     select s.id, s.name, s.phone, s.credit_days,

@@ -8,7 +8,8 @@ import * as schema from "./schema";
  * One database API, two drivers:
  * - DATABASE_URL set → Neon Postgres (the deployed demo; Vercel's disk is not persistent).
  * - otherwise        → PGlite, Postgres in WASM stored in web/.data/pglite (no install, no keys).
- * The first call migrates and, if the database is empty, seeds three months of demo data.
+ * The first call migrates. A new database stays EMPTY: the app sends the owner to onboarding, and the
+ * demo shop is opt-in (the "Try the demo shop" button, `npm run db:reset`, or DB_AUTO_SEED=true).
  */
 export type DB = PgliteDatabase<typeof schema>;
 export type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
@@ -28,7 +29,7 @@ export function getDb(): Promise<DB> {
 }
 
 export function getHandle(options: { autoSeed?: boolean } = {}): Promise<Handle> {
-  g.__kaamDb ??= open(options.autoSeed ?? process.env.DB_AUTO_SEED !== "false").catch((error) => {
+  g.__kaamDb ??= open(options.autoSeed ?? process.env.DB_AUTO_SEED === "true").catch((error) => {
     g.__kaamDb = undefined; // let the next request retry
     throw error;
   });

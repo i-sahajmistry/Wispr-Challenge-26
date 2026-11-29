@@ -4,7 +4,7 @@ import { getDb } from "@/lib/db";
 import { getPeriodSummary } from "@/lib/queries";
 import { addDays, istDate, istDayStart } from "@/lib/time";
 import { FLOWS_SQL } from "./flows";
-import { buildMoneyPanel, buildPnl, fixedAllocation, type Account, type FixedCost, type FlowKind, type FlowRow } from "./profit";
+import { buildMoneyPanel, buildPnl, type Account, type FixedCost, type FlowKind, type FlowRow } from "./profit";
 
 // The shop's books, read from stored records: profit for any period, where the money is now,
 // what the shop owes and is owed. Numbers stay in paise.
@@ -47,23 +47,25 @@ export async function getFixedCosts(): Promise<(FixedCost & { id: string; nextDu
 export async function getPeriodBooks(from: string, to: string, now = new Date()) {
   const start = istDayStart(from);
   const end = new Date(Math.min(istDayStart(addDays(to, 1)).getTime(), now.getTime() + 1));
-  const [summary, fixed, opening, flows, [variable]] = await Promise.all([
+  const [summary, fixed, opening, flows, [spent]] = await Promise.all([
     getPeriodSummary(start, end),
     getFixedCosts(),
     balancesAt(start),
     flowsBetween(start, end),
-    rows<{ total: string }>(sql`
-      select coalesce(sum(amount_paise), 0) as total from expenses
-      where category not in ('rent', 'salary', 'electricity')
-        and created_at >= ${start.toISOString()}::timestamptz and created_at < ${end.toISOString()}::timestamptz`),
+    rows<{ fixed: string; variable: string }>(sql`
+      select coalesce(sum(amount_paise) filter (where category in ('rent', 'salary', 'electricity')), 0) as fixed,
+             coalesce(sum(amount_paise) filter (where category not in ('rent', 'salary', 'electricity')), 0) as variable
+      from expenses
+      where created_at >= ${start.toISOString()}::timestamptz and created_at < ${end.toISOString()}::timestamptz`),
   ]);
+  // Costs hit profit when they are paid (recorded as expenses), never as a daily share of the month.
   const monthly = fixed.filter((f) => f.recurrence === "monthly");
   const pnl = buildPnl({
     revenuePaise: summary.salesPaise,
     grossProfitPaise: summary.grossProfitPaise,
     grossEstimated: summary.grossProfitEstimated,
-    variableExpensesPaise: n(variable.total),
-    fixedAllocationPaise: fixedAllocation(monthly, from, to),
+    variableExpensesPaise: n(spent.variable),
+    fixedAllocationPaise: n(spent.fixed),
   });
   return {
     from,

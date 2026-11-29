@@ -1,7 +1,8 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { schema, type Executor } from "@/lib/db";
 import { lineTotalPaise, roundQty } from "@/lib/money";
-import { getCustomerBalance } from "@/lib/services/customers";
+import { normalizeMobile } from "@/lib/phone";
+import { addCustomer, getCustomerBalance } from "@/lib/services/customers";
 import { ServiceError, assertPositiveQty } from "@/lib/services/errors";
 import { moveStock } from "@/lib/services/inventory";
 
@@ -11,7 +12,7 @@ export type SaleInput = {
   customerId?: string | null;
   items: { productId: string; quantity: number; unitPricePaise?: number }[];
   paymentMethod: "cash" | "upi" | "credit" | "mixed";
-  /** Only for "mixed" (part paid now, rest on udhar). Cash/UPI are fully paid; credit is unpaid. */
+  /** Only for "mixed" (part paid now, rest on credit). Cash/UPI are fully paid; credit is unpaid. */
   paidPaise?: number;
   source?: "voice" | "manual";
   at?: Date;
@@ -32,7 +33,7 @@ export function priceBill(
 
 /**
  * Records a bill in one transaction: the sale, its items (with cost snapshots), the stock
- * deductions and, for anything unpaid, a udhar ledger entry. All of it or none of it.
+ * deductions and, for anything unpaid, a credit ledger entry. All of it or none of it.
  */
 export async function recordSale(ex: Executor, input: SaleInput) {
   if (input.items.length === 0) throw new ServiceError("invalid", "Add at least one item to the bill.");
@@ -45,14 +46,22 @@ export async function recordSale(ex: Executor, input: SaleInput) {
     const items = input.items.map((i) => {
       const product = byId.get(i.productId);
       if (!product) throw new ServiceError("not_found", "A product on this bill was not found.");
-      if (!product.isActive) throw new ServiceError("inactive", `${product.name} is no longer sold.`);
-      return { product, quantity: roundQty(i.quantity), unitPricePaise: i.unitPricePaise ?? product.sellingPricePaise };
+      if (!product.isActive) throw new ServiceError("inactive", "{name} is no longer sold.", { name: product.name });
+      // A product with no selling price yet must be priced on its first sale; that price is then saved.
+      const unpriced = product.sellingPricePaise === 0;
+      if (unpriced && !(i.unitPricePaise && i.unitPricePaise > 0)) throw new ServiceError("invalid", "Enter the selling price of {name}.", { name: product.name });
+      return { product, unpriced, quantity: roundQty(i.quantity), unitPricePaise: i.unitPricePaise ?? product.sellingPricePaise };
     });
+    for (const i of items) {
+      if (!i.unpriced) continue;
+      await tx.update(products).set({ sellingPricePaise: i.unitPricePaise }).where(eq(products.id, i.product.id));
+      i.unpriced = false; // later lines of the same product are one-off overrides
+    }
 
     const bill = priceBill(items, input.paymentMethod, input.paidPaise);
     const customerId = input.customerId ?? null;
     if (bill.outstandingPaise > 0) {
-      if (!customerId) throw new ServiceError("invalid", "Udhar needs a customer name. Who is buying?");
+      if (!customerId) throw new ServiceError("invalid", "Credit needs a customer. Who is buying?");
       const [c] = await tx.select({ id: customers.id }).from(customers).where(eq(customers.id, customerId));
       if (!c) throw new ServiceError("not_found", "Customer not found.");
     }
@@ -102,6 +111,47 @@ export async function recordSale(ex: Executor, input: SaleInput) {
       balancePaise = await getCustomerBalance(tx, customerId);
     }
     return { sale, totalPaise: bill.totalPaise, outstandingPaise: bill.outstandingPaise, remainingStock: remaining, balancePaise };
+  });
+}
+
+export type CounterSaleInput = Omit<SaleInput, "customerId"> & {
+  /** An existing customer... */
+  customerId?: string | null;
+  /** ...or a new one: name and mobile are both required for anything left on credit. */
+  newCustomer?: { name: string; phone: string };
+  /** A mobile number for an existing customer who has none on file yet. */
+  customerPhone?: string;
+};
+
+/**
+ * The counter's "save bill": a cash/UPI sale needs no customer; anything on credit needs the
+ * customer's name AND mobile number (new or existing), so there is always someone to call for the money.
+ * Customer, phone and sale are saved in one transaction.
+ */
+export async function recordCounterSale(ex: Executor, input: CounterSaleInput) {
+  // "Part credit" always leaves someone owing, so it needs the same customer details as full credit.
+  const onCredit = input.paymentMethod === "credit" || input.paymentMethod === "mixed";
+  return ex.transaction(async (tx) => {
+    let customerId = input.customerId ?? null;
+    if (onCredit) {
+      if (input.newCustomer) {
+        const name = input.newCustomer.name.trim();
+        const phone = normalizeMobile(input.newCustomer.phone);
+        if (!name) throw new ServiceError("invalid", "Enter the customer's name for a credit sale.");
+        if (!phone) throw new ServiceError("invalid", "Enter a valid 10-digit mobile number for a credit sale.");
+        customerId = (await addCustomer(tx, { name, phone })).id;
+      } else {
+        if (!customerId) throw new ServiceError("invalid", "Choose a customer for credit sales.");
+        const [c] = await tx.select({ id: customers.id, phone: customers.phone }).from(customers).where(eq(customers.id, customerId));
+        if (!c) throw new ServiceError("not_found", "Customer not found.");
+        if (!c.phone) {
+          const phone = normalizeMobile(input.customerPhone);
+          if (!phone) throw new ServiceError("invalid", "This customer has no mobile number yet. Enter a valid 10-digit mobile number.");
+          await tx.update(customers).set({ phone }).where(eq(customers.id, customerId));
+        }
+      }
+    }
+    return recordSale(tx, { ...input, customerId });
   });
 }
 

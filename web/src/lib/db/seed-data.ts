@@ -55,12 +55,12 @@ export const PRODUCTS: SeedProduct[] = [
   { name: "Amul Ghee 1L", aliases: ["ghee", "desi ghee", "amul ghee", "घी"], category: "Oil & Ghee", unit: "packet", buy: 598, sell: 650, min: 3, pop: 1.5, qty: [1], supplier: "amul", cover: 6, festive: true },
 
   // Dairy and bakery (restocked daily)
-  { name: "Amul Taaza Milk 500ml", aliases: ["doodh", "milk", "taaza", "दूध", "amul doodh"], category: "Dairy", unit: "packet", buy: 26, sell: 28, min: 8, pop: 14, qty: [1, 2, 2, 4], supplier: "amul", cover: 1.5 },
-  { name: "Amul Gold Milk 500ml", aliases: ["gold doodh", "full cream milk", "amul gold"], category: "Dairy", unit: "packet", buy: 32, sell: 34, min: 4, pop: 7, qty: [1, 2], supplier: "amul", cover: 1.5 },
+  { name: "Amul Taaza Milk 500ml", aliases: ["doodh", "milk", "taaza", "दूध", "amul doodh"], category: "Dairy", unit: "packet", buy: 26, sell: 28, min: 20, pop: 14, qty: [1, 2, 2, 4], supplier: "amul", cover: 1.5 },
+  { name: "Amul Gold Milk 500ml", aliases: ["gold doodh", "full cream milk", "amul gold"], category: "Dairy", unit: "packet", buy: 32, sell: 34, min: 12, pop: 7, qty: [1, 2], supplier: "amul", cover: 1.5 },
   { name: "Amul Dahi 400g", aliases: ["dahi", "curd", "दही"], category: "Dairy", unit: "packet", buy: 32, sell: 35, min: 6, pop: 4, qty: [1, 1, 2], supplier: "amul", cover: 2 },
   { name: "Amul Paneer 200g", aliases: ["paneer", "पनीर"], category: "Dairy", unit: "packet", buy: 82, sell: 90, min: 4, pop: 2.5, qty: [1, 1, 2], supplier: "amul", cover: 2, festive: true },
   { name: "Amul Butter 100g", aliases: ["butter", "makhan", "amul butter"], category: "Dairy", unit: "packet", buy: 57, sell: 62, min: 5, pop: 2.5, qty: [1], supplier: "amul", cover: 4 },
-  { name: "Bread (Harvest Gold)", aliases: ["bread", "double roti", "ब्रेड"], category: "Dairy", unit: "packet", buy: 40, sell: 45, min: 3, pop: 6, qty: [1, 1, 2], supplier: "amul", cover: 1.5 },
+  { name: "Bread (Harvest Gold)", aliases: ["bread", "double roti", "ब्रेड"], category: "Dairy", unit: "packet", buy: 40, sell: 45, min: 6, pop: 6, qty: [1, 1, 2], supplier: "amul", cover: 1.5 },
   { name: "Eggs", aliases: ["anda", "ande", "egg", "अंडा"], category: "Dairy", unit: "piece", buy: 6, sell: 7, min: 30, pop: 4, qty: [6, 6, 12], supplier: "amul", cover: 3 },
 
   // Snacks and biscuits
@@ -132,21 +132,27 @@ export const ESSENTIALS = [
 ];
 
 // Money: the drawer and bank on day one, and the shop's fixed monthly payments (rupees).
-export const OPENING_CASH = { drawer: 8000, bank: 36000 };
+export const OPENING_CASH = { drawer: 8000, bank: 22000 };
 export const FIXED_COSTS: { kind: "rent" | "salary" | "electricity"; title: string; amount: number; day: number }[] = [
-  { kind: "rent", title: "Dukaan ka kiraya", amount: 11000, day: 1 },
-  { kind: "salary", title: "Helper (Raju) ki salary", amount: 7500, day: 1 },
-  { kind: "electricity", title: "Bijli ka bill", amount: 3200, day: 6 },
+  { kind: "rent", title: "Shop rent", amount: 11000, day: 1 },
+  { kind: "salary", title: "Helper (Raju) salary", amount: 7500, day: 1 },
+  { kind: "electricity", title: "Electricity bill", amount: 3200, day: 6 },
 ];
 /** The owner's weekly take-home for the household, from the drawer on Sunday night. */
 export const OWNER_WEEKLY_WITHDRAWAL = 7000;
-/** A distributor scheme the owner took on a recent delivery: extra cartons that will sit for weeks. */
-export const OVERSTOCK = { product: "Fortune Refined Oil 1L", supplier: "agarwal" as SupplierKey, atLeastDaysAgo: 7, qty: 84 };
 /** A one-off equipment purchase (not a running cost, so not in profit). */
 export const BIG_BUY = { day: "2026-10-12", amount: 18000, note: "Deep freezer (second hand)" };
 
 // End the demo with these items below their minimum, so the low-stock alert has something to show.
 export const LOW_AT_END = ["Cheeni (loose)", "Fortune Mustard Oil 1L", "Maggi Masala Noodles 70g", "Surf Excel 1kg"];
+
+// Items that stopped selling on this date (a scheme pack that did not take off, a brand customers dropped).
+// The stock stays on the shelf, so the Inventory screen has real dead stock to show.
+export const DEAD_AFTER: Record<string, string> = {
+  "Haldiram Soan Papdi 250g": "2026-10-05",
+  "Kishmish 250g": "2026-10-12",
+  "Britannia Good Day": "2026-10-20",
+};
 
 // Price changes during the demo period: [product, date it took effect, new buy, new sell] (rupees).
 // Earlier sales keep the old price and cost, so profit history stays right.

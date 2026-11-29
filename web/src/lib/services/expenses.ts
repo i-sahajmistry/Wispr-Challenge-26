@@ -1,5 +1,6 @@
+import { eq } from "drizzle-orm";
 import { schema, type Executor } from "@/lib/db";
-import { assertPositivePaise } from "@/lib/services/errors";
+import { assertPositivePaise, ServiceError } from "@/lib/services/errors";
 
 type Category = (typeof schema.expenseCategoryEnum.enumValues)[number];
 
@@ -20,4 +21,11 @@ export async function recordExpense(
     })
     .returning();
   return expense;
+}
+
+/** Takes back an expense entered by mistake (the "Undo" button after a voice entry). */
+export async function removeExpense(ex: Executor, id: string) {
+  const [gone] = await ex.delete(schema.expenses).where(eq(schema.expenses.id, id)).returning();
+  if (!gone) throw new ServiceError("not_found", "This expense was not found. It may already be removed.");
+  return gone;
 }

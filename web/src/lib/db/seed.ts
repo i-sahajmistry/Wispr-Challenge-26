@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { count, sql } from "drizzle-orm";
-import type { DB } from "./index";
+import type { DB, Executor } from "./index";
 import * as schema from "./schema";
 import {
   CUSTOMERS,
@@ -9,7 +9,6 @@ import {
   LOW_AT_END,
   OPENING_CASH,
   BIG_BUY,
-  OVERSTOCK,
   OWNER_WEEKLY_WITHDRAWAL,
   PACK_SIZE,
   PRICE_BEFORE,
@@ -19,6 +18,7 @@ import {
   STORE,
   SUPPLIERS,
   festiveFactor,
+  DEAD_AFTER,
   type Habit,
   type SeedProduct,
   type SupplierKey,
@@ -28,7 +28,7 @@ import { addDays, addMonths, istAt, istDate } from "../time";
 
 /**
  * Three months of believable history for the demo shop, from 1 Sep 2026 up to now.
- * The shop is simulated day by day (opening stock, supplier restocks, bills, udhar,
+ * The shop is simulated day by day (opening stock, supplier restocks, bills, credit,
  * repayments, expenses, supplier bills paid when due, the drawer and the bank), so stock,
  * balances and cash reconcile by construction; `db:check` verifies it. A fixed random seed makes the data the same on every reset (for a given day).
  */
@@ -41,7 +41,8 @@ export async function seedIfEmpty(db: DB): Promise<boolean> {
   return (await seedDatabase(db, new Date(), { onlyIfEmpty: true })) !== null;
 }
 
-export async function resetDatabase(db: DB, now = new Date()) {
+/** Deletes every row (the schema stays). Used by the demo reset and by onboarding a new shop. */
+export async function wipeDatabase(db: Executor) {
   await db.execute(
     sql.raw(
       `TRUNCATE ${[
@@ -65,6 +66,10 @@ export async function resetDatabase(db: DB, now = new Date()) {
       ].join(", ")} CASCADE`,
     ),
   );
+}
+
+export async function resetDatabase(db: DB, now = new Date()) {
+  await wipeDatabase(db);
   return seedDatabase(db, now);
 }
 
@@ -170,11 +175,8 @@ export function generate(now: Date) {
   const sumPop = prods.reduce((s, p) => s + p.pop, 0);
   const daily = (p: P) => (BILLS_PER_DAY * ITEMS_PER_BILL * p.pop * (p.qty.reduce((a, b) => a + b, 0) / p.qty.length)) / sumPop;
   const wholeUnits = (p: P, q: number) => (p.unit === "kg" ? Math.ceil(q) : Math.ceil(q));
-  // Milk and bread keep two to four days: topped up every morning to about a day and a half.
-  const perishable = (p: P) => (SHELF_LIFE_DAYS[p.name] ?? 99) <= 4;
   const target = (p: P, day: string) => {
     const boost = p.festive && day >= "2026-10-24" && day <= "2026-11-08" ? 1.7 : 1;
-    if (perishable(p)) return Math.max(1, wholeUnits(p, daily(p) * (p.cover ?? 1.5) * boost));
     return Math.max(p.min * 3, wholeUnits(p, daily(p) * (p.cover ?? 7) * boost));
   };
   const lowFloor = (p: P) => roundQty(Math.max(1, Math.floor(p.min * 0.35)));
@@ -205,8 +207,8 @@ export function generate(now: Date) {
   const money = { cash: paise(OPENING_CASH.drawer), bank: paise(OPENING_CASH.bank) };
   const acct = (method: "cash" | "upi") => (method === "upi" ? "bank" : "cash");
   cashEntries.push(
-    { account: "cash", kind: "opening", amountPaise: money.cash, note: "Galle mein shuru ka paisa", source: "seed", createdAt: istAt(SEED_START, 6) },
-    { account: "bank", kind: "opening", amountPaise: money.bank, note: "Bank mein shuru ka balance", source: "seed", createdAt: istAt(SEED_START, 6) },
+    { account: "cash", kind: "opening", amountPaise: money.cash, note: "Opening cash in the drawer", source: "seed", createdAt: istAt(SEED_START, 6) },
+    { account: "bank", kind: "opening", amountPaise: money.bank, note: "Opening bank / UPI balance", source: "seed", createdAt: istAt(SEED_START, 6) },
   );
   /** Move money between drawer and bank (a deposit, or cash taken out of the bank). */
   const transfer = (from: "cash" | "bank", amount: number, at: Date, note: string) => {
@@ -218,7 +220,7 @@ export function generate(now: Date) {
   /** Pay from the bank if it can, else the drawer, topping one up from the other when short. */
   const payFrom = (preferred: "cash" | "bank", amount: number, at: Date): "cash" | "upi" => {
     const other = preferred === "cash" ? "bank" : "cash";
-    if (money[preferred] < amount && money[other] >= amount - money[preferred]) transfer(other, amount - money[preferred], at, other === "cash" ? "Galle se bank mein jama" : "Bank se cash nikala");
+    if (money[preferred] < amount && money[other] >= amount - money[preferred]) transfer(other, amount - money[preferred], at, other === "cash" ? "Cash deposited to bank" : "Cash withdrawn from bank");
     money[preferred] -= amount;
     return preferred === "bank" ? "upi" : "cash";
   };
@@ -233,28 +235,19 @@ export function generate(now: Date) {
     movements.push({ productId: p.id, changeQty: q, reason: "opening", note: "Opening stock", createdAt: istAt(SEED_START, 6) });
   }
 
-  // The scheme delivery: the supplier's last visit at least a week before today.
-  let overstockDay = addDays(today, -OVERSTOCK.atLeastDaysAgo);
-  while (!SUPPLIERS[OVERSTOCK.supplier].visitDays.includes(new Date(`${overstockDay}T00:00:00Z`).getUTCDay())) overstockDay = addDays(overstockDay, -1);
-
   const restock = (day: string, key: SupplierKey, at: Date) => {
     const items: { p: P; q: number; cost: number }[] = [];
     for (const p of prods) {
       if (p.supplier !== key) continue;
       if (LOW_AT_END.includes(p.name) && day >= lowFrom) continue; // let them run low
       if (p.name.startsWith("Diya") && (day < "2026-10-20" || day > "2026-11-06")) continue; // seasonal
+      if (DEAD_AFTER[p.name] && day >= DEAD_AFTER[p.name]) continue; // stopped selling: nobody reorders it
       const have = stock.get(p.id)!;
       const tgt = target(p, day);
-      const reorderAt = perishable(p) ? tgt : Math.max(p.min * 1.8, tgt * 0.55);
+      const reorderAt = Math.max(p.min * 1.8, tgt * 0.55);
       if (have >= reorderAt) continue;
       const q = wholeUnits(p, tgt - have);
       if (q > 0) items.push({ p, q, cost: priceAt(p, day).buy });
-    }
-    if (key === OVERSTOCK.supplier && day === overstockDay) {
-      const p = prods.find((x) => x.name === OVERSTOCK.product)!;
-      const line = items.find((i) => i.p === p);
-      if (line) line.q += OVERSTOCK.qty;
-      else items.push({ p, q: OVERSTOCK.qty, cost: priceAt(p, day).buy });
     }
     if (items.length === 0 || !isPast(at)) return;
     const purchaseId = randomUUID();
@@ -306,7 +299,7 @@ export function generate(now: Date) {
         const at = istAt(day, 9, 55);
         if (isPast(at)) {
           const amount = paise(round10(between(150, 350)));
-          expenses.push({ category: "transport", amountPaise: amount, description: "Tempo bhada (mandi se maal)", method: payFrom("cash", amount, at), source: "seed", createdAt: at });
+          expenses.push({ category: "transport", amountPaise: amount, description: "Tempo fare (goods from wholesale market)", method: payFrom("cash", amount, at), source: "seed", createdAt: at });
         }
       }
     }
@@ -319,7 +312,7 @@ export function generate(now: Date) {
       if (!chance(p)) continue;
       const share = c.habit === "credit_regular" ? (chance(0.5) ? 1 : between(0.5, 0.8)) : between(0.3, 0.6);
       let amount = Math.min(owed, paise(Math.floor(((owed / 100) * share) / 10) * 10));
-      if (owed - amount < 5000) amount = owed; // nobody leaves ₹7 of udhar behind
+      if (owed - amount < 5000) amount = owed; // nobody leaves ₹7 of credit behind
       if (amount <= 0) continue;
       const at = istAt(day, Math.floor(between(9, 21)), Math.floor(between(0, 60)));
       if (!isPast(at)) continue;
@@ -344,7 +337,7 @@ export function generate(now: Date) {
       if (fest > 1 && chance(0.3)) nItems += 1;
       const chosen = new Set<P>();
       for (let tries = 0; chosen.size < nItems && tries < nItems * 4; tries++) {
-        chosen.add(weighted(prods, (p) => p.pop * (p.festive && fest > 1 ? 1.8 : 1) * (p.name.startsWith("Diya") && fest === 1 ? 0 : 1)));
+        chosen.add(weighted(prods, (p) => p.pop * (p.festive && fest > 1 ? 1.8 : 1) * (p.name.startsWith("Diya") && fest === 1 ? 0 : 1) * (DEAD_AFTER[p.name] && day >= DEAD_AFTER[p.name] ? 0 : 1)));
       }
       const lines: { p: P; q: number; price: number; cost: number }[] = [];
       for (const p of chosen) {
@@ -379,7 +372,7 @@ export function generate(now: Date) {
       }
     }
 
-    // Occasional lump-sum udhar with no item list ("500 ka samaan udhaar"), as in the PRD.
+    // Occasional lump-sum credit with no item list ("₹500 of goods on credit"), as in the PRD.
     for (const c of custs) {
       if (c.habit === "cash" || !chance(0.035)) continue;
       if (c.habit === "credit_overdue" && day >= "2026-11-10") continue;
@@ -408,7 +401,7 @@ export function generate(now: Date) {
       spend(f.kind, amount, f.title, f.kind === "electricity" ? 12 : f.kind === "rent" ? 10 : 11);
     }
     if (chance(0.3)) spend("delivery", round10(between(80, 250)), "Home delivery (rickshaw)", Math.floor(between(11, 20)));
-    if (dayOfMonth % 10 === 3) spend("packaging", round10(between(300, 600)), "Polythene aur kagaz ke lifafe", 10);
+    if (dayOfMonth % 10 === 3) spend("packaging", round10(between(300, 600)), "Polythene and paper bags", 10);
     if (chance(0.03)) spend("maintenance", round10(between(300, 1200)), pick(["Fridge repair", "Tube light badli", "Weighing scale service"]), 15);
     if (day === "2026-11-03") spend("other", 1500, "Diwali decoration aur lights", 16);
 
@@ -420,9 +413,9 @@ export function generate(now: Date) {
         const amount = paise(OWNER_WEEKLY_WITHDRAWAL);
         const from = money.cash >= amount + paise(3000) ? "cash" : "bank";
         money[from] -= amount;
-        cashEntries.push({ account: from, kind: "owner_withdrawal", amountPaise: -amount, note: "Ghar kharch", source: "seed", createdAt: closeAt });
+        cashEntries.push({ account: from, kind: "owner_withdrawal", amountPaise: -amount, note: "Household expenses", source: "seed", createdAt: closeAt });
       }
-      if (money.cash > paise(25000)) transfer("cash", money.cash - paise(10000), istAt(day, 21, 50), "Galle se bank mein jama");
+      if (money.cash > paise(25000)) transfer("cash", money.cash - paise(10000), istAt(day, 21, 50), "Cash deposited to bank");
       dailyMoney.push({ day, cash: money.cash, bank: money.bank });
     }
     if (day === BIG_BUY.day) {
@@ -454,12 +447,12 @@ export function generate(now: Date) {
 
   const owedBy = (name: string) => Math.round((balance.get(custs.find((c) => c.name === name)!.id) ?? 0) / 100);
   const reminders: Row<"reminders">[] = [
-    { title: "Agarwal Wholesale ko payment karna hai", type: "supplier_payment", dueAt: istAt(addDays(today, 1), 18), status: "open" },
-    { title: "Mohan Singh se udhaar wapas lena", description: `Baaki: ₹${owedBy("Mohan Singh")}`, type: "customer_payment", dueAt: istAt(today, 19), status: "open" },
-    { title: "Cheeni aur sarson ka tel mangwana", type: "stock", dueAt: istAt(addDays(today, 1), 10), status: "open" },
-    { title: "Deepak Yadav ko udhaar yaad dilana", description: `Baaki: ₹${owedBy("Deepak Yadav")}`, type: "customer_payment", dueAt: istAt(addDays(today, 2), 18), status: "open" },
-    { title: "Bijli ka bill bharna", type: "general", dueAt: istAt("2026-11-06", 12), status: "done" },
-    { title: "Diwali ka stock order dena", type: "stock", dueAt: istAt("2026-10-24", 10), status: "done" },
+    { title: "Pay Agarwal Wholesale", type: "supplier_payment", dueAt: istAt(addDays(today, 1), 18), status: "open" },
+    { title: "Collect credit from Mohan Singh", description: `Balance: ₹${owedBy("Mohan Singh")}`, type: "customer_payment", dueAt: istAt(today, 19), status: "open" },
+    { title: "Order sugar and mustard oil", type: "stock", dueAt: istAt(addDays(today, 1), 10), status: "open" },
+    { title: "Remind Deepak Yadav about credit", description: `Balance: ₹${owedBy("Deepak Yadav")}`, type: "customer_payment", dueAt: istAt(addDays(today, 2), 18), status: "open" },
+    { title: "Pay electricity bill", type: "general", dueAt: istAt("2026-11-06", 12), status: "done" },
+    { title: "Place Diwali stock order", type: "stock", dueAt: istAt("2026-10-24", 10), status: "done" },
   ];
 
   // Fixed costs fall due next on their day of the month after today.

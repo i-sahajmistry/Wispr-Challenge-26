@@ -15,7 +15,7 @@ export async function addCustomer(ex: Executor, input: { name: string; phone?: s
   return customer;
 }
 
-/** Outstanding udhar in paise: the sum of the customer's ledger (positive = they owe the shop). */
+/** Outstanding credit in paise: the sum of the customer's ledger (positive = they owe the shop). */
 export async function getCustomerBalance(ex: Executor, customerId: string): Promise<number> {
   const [row] = await ex
     .select({ balance: sql<string>`coalesce(sum(${customerLedger.amountPaise}), 0)` })
@@ -31,7 +31,7 @@ async function requireCustomer(ex: Executor, customerId: string) {
 }
 
 /**
- * Lump-sum udhar without item details ("Ramesh ne 500 ka samaan udhaar liya"): a sale with
+ * Lump-sum credit without item details ("Ramesh took ₹500 of goods on credit"): a sale with
  * no items, unpaid, plus a ledger entry. It counts as revenue; money collected stays unchanged.
  */
 export async function recordCredit(
@@ -68,7 +68,7 @@ export async function recordCredit(
 }
 
 /**
- * A customer pays back udhar. Refuses to take more than they owe unless allowAdvance is set
+ * A customer pays back credit. Refuses to take more than they owe unless allowAdvance is set
  * (the user explicitly confirmed an advance), per PRD workflow 4.
  */
 export async function recordPayment(
@@ -82,8 +82,8 @@ export async function recordPayment(
     if (input.amountPaise > balance && !input.allowAdvance) {
       throw new ServiceError(
         "overpayment",
-        `${customer.name} owes only ${formatINR(Math.max(balance, 0))}. Record ${formatINR(input.amountPaise)} as an advance?`,
-        { balancePaise: balance },
+        "{name} owes only {owed}. Record {paid} as an advance?",
+        { balancePaise: balance, name: customer.name, owed: formatINR(Math.max(balance, 0)), paid: formatINR(input.amountPaise) },
       );
     }
     const [entry] = await tx

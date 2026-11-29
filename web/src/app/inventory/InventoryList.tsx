@@ -1,89 +1,81 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { PencilIcon, PlusIcon, SearchIcon } from "@/components/ui/icons";
+import { Fragment, useMemo, useState } from "react";
+import { SearchIcon } from "@/components/ui/icons";
 import { Badge, Card, EmptyState } from "@/components/ui/kit";
-import { formatINR, formatQty } from "@/lib/format";
-import type { InventoryItem } from "@/lib/queries";
-import ProductDialog from "./ProductDialog";
+import { formatINR, formatQty, formatShortDate, unitName } from "@/lib/format";
+import { useI18n } from "@/lib/i18n/client";
+import { stockHealth, type StockState } from "@/lib/inventory";
+import type { InventoryItem, SupplierRow } from "@/lib/queries";
+import type { Starter } from "@/app/setup/Wizard";
+import { AddProduct, ProductPanel } from "./StockTools";
 
-type Filter = "all" | "low";
+export type Filter = "all" | "low" | "out" | "dead" | "slow";
 
-function status(p: InventoryItem) {
-  if (p.quantity <= 0) return { tone: "red" as const, label: "Out of stock" };
-  if (p.quantity <= p.minStock / 3) return { tone: "red" as const, label: "Very low" };
-  if (p.quantity < p.minStock) return { tone: "amber" as const, label: "Low" };
-  return { tone: "green" as const, label: "In stock" };
+const STATE: Record<StockState, { tone: "red" | "amber" | "green" | "gray" | "blue"; label: string }> = {
+  out: { tone: "red", label: "Out of stock" },
+  low: { tone: "amber", label: "Low" },
+  dead: { tone: "gray", label: "Dead stock" },
+  slow: { tone: "blue", label: "Slow moving" },
+  ok: { tone: "green", label: "In stock" },
+};
+
+
+function matches(f: Filter, state: StockState) {
+  return f === "all" ? true : f === "low" ? state === "low" || state === "out" : f === state;
 }
 
-export default function InventoryList({ items, initialFilter }: { items: InventoryItem[]; initialFilter: Filter }) {
+/** One line saying what to do about this item, with the rupees involved. */
+function Action({ p, h }: { p: InventoryItem; h: ReturnType<typeof stockHealth> }) {
+  const { t, locale } = useI18n();
+  if (h.state === "out" || h.state === "low")
+    return <span className="font-medium text-warn">{t("Order {qty} (about {amount})", { qty: formatQty(h.reorderQty, p.unit, locale), amount: formatINR(h.reorderPaise) })}</span>;
+  if (h.state === "dead")
+    return <span className="text-muted">{t("{amount} tied up, no sale in {n} days. Discount or return it.", { amount: formatINR(h.lockedPaise), n: h.daysSinceSale ?? 30 })}</span>;
+  if (h.state === "slow") return <span className="text-muted">{t("{amount} tied up. Do not reorder yet.", { amount: formatINR(h.lockedPaise) })}</span>;
+  return <span className="text-faint">–</span>;
+}
+
+function Insight({ p, h }: { p: InventoryItem; h: ReturnType<typeof stockHealth> }) {
+  if (h.state === "ok") return null;
+  return <p className="mt-3 rounded-lg bg-page p-3 text-base"><Action p={p} h={h} /></p>;
+}
+
+export default function InventoryList({ items, suppliers, starters, initialFilter, now }: { items: InventoryItem[]; suppliers: SupplierRow[]; starters: Starter[]; initialFilter: Filter; now: string }) {
+  const { t, locale } = useI18n();
+  const [openId, setOpenId] = useState<string | null>(null);
+  const manage = (id: string) => (
+    <button type="button" aria-expanded={openId === id} onClick={() => setOpenId(openId === id ? null : id)} className="min-h-11 rounded-lg border border-line px-3 text-base font-semibold hover:border-brand">
+      {openId === id ? t("Close") : t("Manage")}
+    </button>
+  );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>(initialFilter);
   const [category, setCategory] = useState("All");
-  const [editing, setEditing] = useState<InventoryItem | "new" | null>(null);
-  const [flash, setFlash] = useState("");
 
   const categories = useMemo(() => ["All", ...Array.from(new Set(items.map((p) => p.category)))], [items]);
-  const lowCount = items.filter((p) => p.quantity < p.minStock).length;
+  const nowMs = Date.parse(now);
+  const rows = useMemo(() => items.map((p) => ({ p, h: stockHealth(p, nowMs) })), [items, nowMs]);
+  const count = (f: Filter) => rows.filter(({ h }) => matches(f, h.state)).length;
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return items
-      .filter((p) => (filter === "low" ? p.quantity < p.minStock : true))
-      .filter((p) => (category === "All" ? true : p.category === category))
-      .filter((p) => (q ? p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q) : true))
-      .sort((a, b) => (filter === "low" ? a.quantity / (a.minStock || 1) - b.quantity / (b.minStock || 1) : 0));
-  }, [items, query, filter, category]);
-
-  const editButton = (p: InventoryItem) => (
-    <button
-      type="button"
-      onClick={() => setEditing(p)}
-      aria-label={`Edit ${p.name}`}
-      className="flex min-h-12 items-center gap-2 rounded-xl border border-line bg-card px-4 text-base font-semibold hover:border-brand"
-    >
-      <PencilIcon size={20} />
-      Edit
-    </button>
-  );
+    return rows
+      .filter(({ h }) => matches(filter, h.state))
+      .filter(({ p }) => (category === "All" ? true : p.category === category))
+      .filter(({ p }) => (q ? p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q) : true))
+      .sort((a, b) => (filter === "dead" || filter === "slow" ? b.h.lockedPaise - a.h.lockedPaise : filter === "all" ? 0 : a.p.quantity / (a.p.minStock || 1) - b.p.quantity / (b.p.minStock || 1)));
+  }, [rows, query, filter, category]);
 
   return (
+    <>
+    <AddProduct categories={categories.slice(1)} suppliers={suppliers} starters={starters} have={items.map((p) => p.name)} />
     <Card>
-      {editing && (
-        <ProductDialog
-          product={editing === "new" ? null : editing}
-          categories={categories.filter((c) => c !== "All")}
-          onClose={() => setEditing(null)}
-          onDone={(message) => {
-            setEditing(null);
-            setFlash(message);
-          }}
-        />
-      )}
       <div className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-base text-muted">Bolkar ya type karke: naya product, daam, stock ya hatana.</p>
-          <button
-            type="button"
-            onClick={() => {
-              setFlash("");
-              setEditing("new");
-            }}
-            className="flex min-h-12 items-center gap-2 rounded-xl bg-brand px-5 text-base font-bold text-white hover:bg-brand-dark"
-          >
-            <PlusIcon size={22} />
-            Add product
-          </button>
-        </div>
-        {flash && (
-          <p role="status" className="rounded-xl bg-brand-soft p-3 text-base font-semibold text-brand-dark">
-            ✓ {flash}
-          </p>
-        )}
         <div className="grid gap-4 md:grid-cols-[1fr_auto]">
           <div className="flex flex-col gap-2">
             <label htmlFor="stock-search" className="text-base font-semibold">
-              Find a product
+              {t("Find a product")}
             </label>
             <div className="relative">
               <SearchIcon size={22} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
@@ -92,14 +84,14 @@ export default function InventoryList({ items, initialFilter }: { items: Invento
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="e.g. Maggi, atta, oil"
+                placeholder={t("Product or category name")}
                 className="min-h-14 w-full rounded-xl border border-line bg-card pl-12 pr-4 text-lg outline-none focus:border-brand focus:ring-2 focus:ring-brand-soft"
               />
             </div>
           </div>
           <div className="flex flex-col gap-2">
             <label htmlFor="stock-category" className="text-base font-semibold">
-              Category
+              {t("Category")}
             </label>
             <select
               id="stock-category"
@@ -108,17 +100,22 @@ export default function InventoryList({ items, initialFilter }: { items: Invento
               className="min-h-14 rounded-xl border border-line bg-card px-4 text-lg outline-none focus:border-brand focus:ring-2 focus:ring-brand-soft"
             >
               {categories.map((c) => (
-                <option key={c}>{c}</option>
+                <option key={c} value={c}>
+                  {c === "All" ? t("All") : t(c)}
+                </option>
               ))}
             </select>
           </div>
         </div>
 
-        <div role="group" aria-label="Show" className="flex flex-wrap gap-2">
+        <div role="group" aria-label={t("Show")} className="flex flex-wrap gap-2">
           {(
             [
-              ["all", `All items (${items.length})`],
-              ["low", `Low stock (${lowCount})`],
+              ["all", t("All items ({n})", { n: items.length })],
+              ["low", t("Needs reordering ({n})", { n: count("low") })],
+              ["out", t("Out of stock ({n})", { n: count("out") })],
+              ["dead", t("Dead stock ({n})", { n: count("dead") })],
+              ["slow", t("Slow moving ({n})", { n: count("slow") })],
             ] as const
           ).map(([value, label]) => (
             <button
@@ -137,37 +134,49 @@ export default function InventoryList({ items, initialFilter }: { items: Invento
 
         {shown.length === 0 ? (
           <EmptyState
-            title={filter === "low" && !query ? "Sab kuch stock mein hai. Kuch mangwane ki zaroorat nahi. 👍" : `“${query}” se koi product nahi mila.`}
+            title={
+              items.length === 0
+                ? t("No products yet. Add your first product above.")
+                : query
+                  ? t("No product matches “{query}”.", { query })
+                  : filter === "dead"
+                    ? t("No dead stock. Everything on the shelf has sold recently. 👍")
+                    : filter === "slow"
+                      ? t("Nothing is moving slowly. 👍")
+                      : t("Nothing here. 👍")
+            }
           />
         ) : (
           <>
             {/* Phones: one card per product. */}
             <ul className="flex flex-col gap-3 md:hidden">
-              {shown.map((p) => {
-                const s = status(p);
+              {shown.map(({ p, h }) => {
+                const s = STATE[h.state];
                 return (
                   <li key={p.id} className="rounded-xl border border-line p-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <p className="font-semibold">{p.name}</p>
-                        <p className="text-base text-muted">{p.category}</p>
+                        <p className="text-base text-muted">{t(p.category)}</p>
                       </div>
-                      <Badge tone={s.tone}>{s.label}</Badge>
+                      <Badge tone={s.tone}>{t(s.label)}</Badge>
                     </div>
                     <div className="mt-3 flex items-end justify-between gap-3">
                       <div>
-                        <p className="text-sm text-muted">In stock</p>
-                        <p className="num text-xl font-bold">{formatQty(p.quantity, p.unit)}</p>
+                        <p className="text-sm text-muted">{t("In stock")}</p>
+                        <p className="num text-xl font-bold">{formatQty(p.quantity, p.unit, locale)}</p>
                       </div>
                       <div className="text-right">
-                        <p className="text-sm text-muted">Selling price</p>
+                        <p className="text-sm text-muted">{t("Selling price")}</p>
                         <p className="num text-xl font-bold">
-                          {formatINR(p.sellingPricePaise)}
-                          <span className="text-base font-medium text-muted"> / {p.unit}</span>
+                          {p.sellingPricePaise > 0 ? formatINR(p.sellingPricePaise) : <span className="text-base font-medium text-muted">{t("Price not set")}</span>}
+                          {p.sellingPricePaise > 0 && <span className="text-base font-medium text-muted"> / {unitName(p.unit, false, locale)}</span>}
                         </p>
                       </div>
                     </div>
-                    <div className="mt-3 flex justify-end">{editButton(p)}</div>
+                    <Insight p={p} h={h} />
+                    <div className="mt-3 flex justify-end">{manage(p.id)}</div>
+                    {openId === p.id && <div className="mt-3"><ProductPanel p={p} /></div>}
                   </li>
                 );
               })}
@@ -178,38 +187,46 @@ export default function InventoryList({ items, initialFilter }: { items: Invento
               <table className="w-full text-left">
                 <thead>
                   <tr className="border-b border-line text-base text-muted">
-                    <th className="py-3 pr-4 font-semibold">Product</th>
-                    <th className="py-3 pr-4 text-right font-semibold">In stock</th>
-                    <th className="py-3 pr-4 text-right font-semibold">Reorder at</th>
-                    <th className="py-3 pr-4 text-right font-semibold">Buy</th>
-                    <th className="py-3 pr-4 text-right font-semibold">Sell</th>
-                    <th className="py-3 pr-4 font-semibold">Status</th>
-                    <th className="py-3 font-semibold">
-                      <span className="sr-only">Edit</span>
-                    </th>
+                    <th className="py-3 pr-4 font-semibold">{t("Product")}</th>
+                    <th className="py-3 pr-4 text-right font-semibold">{t("In stock")}</th>
+                    <th className="py-3 pr-4 text-right font-semibold">{t("Sold per week")}</th>
+                    <th className="py-3 pr-4 text-right font-semibold">{t("Lasts")}</th>
+                    <th className="py-3 pr-4 font-semibold">{t("Last sold")}</th>
+                    <th className="py-3 pr-4 font-semibold">{t("Status")}</th>
+                    <th className="py-3 pr-4 font-semibold">{t("Action needed")}</th>
+                    <th className="py-3 font-semibold"><span className="sr-only">{t("Actions")}</span></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {shown.map((p) => {
-                    const s = status(p);
+                  {shown.map(({ p, h }) => {
+                    const s = STATE[h.state];
                     return (
-                      <tr key={p.id} className="border-b border-line last:border-0">
-                        <td className="py-3 pr-4">
-                          <p className="font-semibold">{p.name}</p>
-                          <p className="text-base text-muted">
-                            {p.category}
-                            {p.supplier ? ` · ${p.supplier}` : ""}
-                          </p>
-                        </td>
-                        <td className="num py-3 pr-4 text-right font-bold">{formatQty(p.quantity, p.unit)}</td>
-                        <td className="num py-3 pr-4 text-right text-muted">{formatQty(p.minStock, p.unit)}</td>
-                        <td className="num py-3 pr-4 text-right text-muted">{formatINR(p.purchasePricePaise)}</td>
-                        <td className="num py-3 pr-4 text-right font-semibold">{formatINR(p.sellingPricePaise)}</td>
-                        <td className="py-3 pr-4">
-                          <Badge tone={s.tone}>{s.label}</Badge>
-                        </td>
-                        <td className="py-2 text-right">{editButton(p)}</td>
-                      </tr>
+                      <Fragment key={p.id}>
+                        <tr className="border-b border-line last:border-0">
+                          <td className="py-3 pr-4">
+                            <p className="font-semibold">{p.name}</p>
+                            <p className="text-base text-muted">
+                              {t(p.category)}
+                              {p.supplier ? ` · ${p.supplier}` : ""} · {p.sellingPricePaise > 0 ? t("Sell {price}", { price: formatINR(p.sellingPricePaise) }) : t("Price not set")}
+                            </p>
+                          </td>
+                          <td className="num py-3 pr-4 text-right font-bold">
+                            {formatQty(p.quantity, p.unit, locale)}
+                            <span className="block text-sm font-normal text-muted">{t("Reorder at {qty}", { qty: formatQty(p.minStock, p.unit, locale) })}</span>
+                          </td>
+                          <td className="num py-3 pr-4 text-right">{h.perDay > 0 ? formatQty(h.perDay * 7, p.unit, locale) : "–"}</td>
+                          <td className="num py-3 pr-4 text-right">{h.daysCover === null ? "–" : t("{n} days", { n: Math.round(h.daysCover) })}</td>
+                          <td className="py-3 pr-4 text-muted">{p.lastSoldAt ? formatShortDate(p.lastSoldAt, locale) : t("Never")}</td>
+                          <td className="py-3 pr-4"><Badge tone={s.tone}>{t(s.label)}</Badge></td>
+                          <td className="py-3 pr-4 text-base"><Action p={p} h={h} /></td>
+                          <td className="py-3 text-right">{manage(p.id)}</td>
+                        </tr>
+                        {openId === p.id && (
+                          <tr className="border-b border-line">
+                            <td colSpan={8} className="pb-4"><ProductPanel p={p} /></td>
+                          </tr>
+                        )}
+                      </Fragment>
                     );
                   })}
                 </tbody>
@@ -219,5 +236,6 @@ export default function InventoryList({ items, initialFilter }: { items: Invento
         )}
       </div>
     </Card>
+    </>
   );
 }
