@@ -34,6 +34,35 @@ body {
   line-height: 1.55;
 }
 
+/*
+ * Phones: the same type scale one step smaller, so a 360-400px screen shows a full row of text
+ * instead of two-word lines. Only text shrinks; spacing and tap targets stay as they are.
+ * 16px is the floor for body text and form fields (smaller fields make iPhones zoom on focus).
+ */
+@media (max-width: 639px) {
+  :root {
+    --text-lg: 1.0625rem; /* 17px */
+    --text-xl: 1.125rem; /* 18px */
+    --text-2xl: 1.375rem; /* 22px */
+    --text-3xl: 1.625rem; /* 26px */
+    --text-4xl: 1.875rem; /* 30px */
+  }
+  body {
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+}
+
+/*
+ * A grid cell may be narrower than its content (a long product name, a table): it then scrolls or
+ * truncates inside the cell instead of stretching the whole page sideways on a phone.
+ */
+@layer base {
+  .grid > * {
+    min-width: 0;
+  }
+}
+
 /* Prices and stock counts line up in columns. */
 .num {
   font-variant-numeric: tabular-nums;

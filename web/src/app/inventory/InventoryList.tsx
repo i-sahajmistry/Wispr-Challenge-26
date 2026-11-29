@@ -108,7 +108,7 @@ export default function InventoryList({ items, suppliers, starters, initialFilte
           </div>
         </div>
 
-        <div role="group" aria-label={t("Show")} className="flex flex-wrap gap-2">
+        <div role="group" aria-label={t("Show")} className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 sm:flex-wrap sm:overflow-visible">
           {(
             [
               ["all", t("All items ({n})", { n: items.length })],
@@ -123,7 +123,7 @@ export default function InventoryList({ items, suppliers, starters, initialFilte
               type="button"
               aria-pressed={filter === value}
               onClick={() => setFilter(value)}
-              className={`min-h-12 rounded-full border px-5 text-base font-semibold transition ${
+              className={`min-h-12 shrink-0 rounded-full border px-4 text-base font-semibold transition sm:px-5 ${
                 filter === value ? "border-brand bg-brand text-white" : "border-line bg-card hover:border-brand"
               }`}
             >

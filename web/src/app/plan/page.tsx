@@ -53,7 +53,7 @@ async function Plan({ searchParams }: { searchParams: PageProps<"/plan">["search
         <p className="mt-2 text-sm text-muted">{t("Safe budget = cash and bank today minus what is due in the next 7 days (supplier bills, rent, salary, running costs).")}</p>
       </Card>
 
-      <section className="grid gap-4 sm:grid-cols-3">
+      <section className="grid grid-cols-2 gap-3 sm:gap-4 [&>:last-child:nth-child(odd)]:col-span-2 sm:[&>:last-child:nth-child(odd)]:col-span-1 sm:grid-cols-3">
         <StatCard icon={<CartIcon size={30} />} tone="green" label={t("Spend on this basket")} value={inr(p.spend)} note={t("{amount} of the budget left over", { amount: inr(left) })} />
         <StatCard icon={<ChartIcon size={30} />} tone="green" label={t("Expected profit")} value={inr(p.expected_profit)} note={t("vs {amount} if you could buy everything", { amount: inr(p.ideal.expected_profit) })} />
         <StatCard icon={<WalletIcon size={30} />} tone={p.metrics.p_cashout > 0.1 ? "red" : "blue"} label={t("Cash left after paying today")} value={inr(p.cash_after)} note={p.on_credit > 0 ? t("{now} paid now, {credit} on supplier credit · {risk} chance of a crunch", { now: inr(p.pay_now), credit: inr(p.on_credit), risk: pct(p.metrics.p_cashout) }) : t("{now} paid now · {risk} chance of a crunch", { now: inr(p.pay_now), risk: pct(p.metrics.p_cashout) })} />

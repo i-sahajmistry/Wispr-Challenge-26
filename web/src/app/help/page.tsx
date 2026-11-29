@@ -40,7 +40,7 @@ async function Help() {
             <li>{t("Check what Dukaan CFO heard, then tap Confirm to save.")}</li>
           </ol>
           <ul className="mt-3 flex flex-col gap-2 text-base text-muted">
-            <li className="flex items-start gap-2"><MicIcon size={20} className="mt-0.5 shrink-0" />{t("Tap the mic while a reply is being read out to cut it off and give the next command.")}</li>
+            <li className="flex items-start gap-2"><MicIcon size={20} className="mt-0.5 shrink-0" />{t("While it is recording, tap the mic to stop. While a reply is being read out, tap it to cut the reply off and speak your next command.")}</li>
             <li className="flex items-start gap-2"><StopIcon size={20} className="mt-0.5 shrink-0" />{t("Stop ends the conversation: the reply goes quiet and the mic stops listening. Saying “stop” or “bas” does the same.")}</li>
             <li className="flex items-start gap-2"><MuteIcon size={20} className="mt-0.5 shrink-0" />{t("Mute keeps the replies on screen but stops reading them out.")}</li>
           </ul>

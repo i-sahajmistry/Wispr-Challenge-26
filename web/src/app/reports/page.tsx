@@ -77,9 +77,9 @@ async function Reports({ searchParams }: { searchParams: PageProps<"/reports">["
     <>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <PageTitle title={t("Reports")} subtitle={t("Sales, expenses, credit, cash and inventory together. Tap any number to see what is behind it.")} />
-        <div role="group" aria-label={t("Period")} className="flex gap-2">
+        <div role="group" aria-label={t("Period")} className="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto">
           {periods.map(([p, label]) => (
-            <Link key={p} href={`/reports?p=${p}`} aria-current={p === period ? "page" : undefined} className={`flex min-h-11 items-center rounded-full border px-5 text-base font-semibold ${p === period ? "border-brand bg-brand text-white" : "border-line bg-card hover:border-brand"}`}>
+            <Link key={p} href={`/reports?p=${p}`} aria-current={p === period ? "page" : undefined} className={`flex min-h-11 items-center justify-center whitespace-nowrap rounded-full border px-2 text-base font-semibold sm:px-5 ${p === period ? "border-brand bg-brand text-white" : "border-line bg-card hover:border-brand"}`}>
               {label}
             </Link>
           ))}
@@ -88,14 +88,14 @@ async function Reports({ searchParams }: { searchParams: PageProps<"/reports">["
 
       {empty && <Card><p className="text-lg text-muted">{t("Nothing to report yet. Record your first sale and this page fills in by itself.")}</p><Link href="/sell" className="mt-3 inline-flex min-h-12 items-center rounded-xl bg-brand px-5 font-bold text-white">{t("Make a bill")}</Link></Card>}
 
-      <section aria-label={t("How the shop did")} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section aria-label={t("How the shop did")} className="grid grid-cols-2 gap-3 sm:gap-4 [&>:last-child:nth-child(odd)]:col-span-2 sm:[&>:last-child:nth-child(odd)]:col-span-1 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard href="/sales" icon={<CartIcon size={30} />} label={t("Sales")} value={formatRs(books.pnl.revenuePaise)} note={t("{n} bills · {margin}% gross margin", { n: books.bills, margin: Math.round(books.pnl.marginPct) })} />
         <StatCard href="/expenses" icon={<ReceiptIcon size={30} />} tone="amber" label={t("Expenses")} value={formatRs(spent)} note={t("rent, salary, bills and other costs")} />
         <StatCard href="/profit" icon={<ChartIcon size={30} />} tone={net < 0 ? "red" : "green"} label={net < 0 ? t("Net loss") : t("Net profit")} value={formatRs(Math.abs(net))} note={t("after goods and all expenses")} />
         <StatCard href="/profit" icon={<WalletIcon size={30} />} tone="blue" label={t("Cash available")} value={formatRs(cash.availablePaise)} note={t("Drawer {cash} · Bank {bank}", { cash: formatRs(cash.cashPaise), bank: formatRs(cash.bankPaise) })} />
       </section>
 
-      <section aria-label={t("What is tied up")} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section aria-label={t("What is tied up")} className="grid grid-cols-2 gap-3 sm:gap-4 [&>:last-child:nth-child(odd)]:col-span-2 sm:[&>:last-child:nth-child(odd)]:col-span-1 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard href="/customers" icon={<UsersIcon size={30} />} tone="amber" label={t("Credit to collect")} value={formatRs(cash.receivablePaise)} note={t("from {n} customers", { n: cash.receivableCustomers })} />
         <StatCard href="/expenses" icon={<TruckIcon size={30} />} tone={cash.overduePayablePaise > 0 ? "red" : "blue"} label={t("Owed to suppliers")} value={formatRs(cash.payablePaise)} note={cash.overduePayablePaise > 0 ? t("{amount} is overdue", { amount: formatRs(cash.overduePayablePaise) }) : t("Nothing overdue")} />
         <StatCard href="/inventory" icon={<BoxIcon size={30} />} tone="blue" label={t("Inventory value")} value={formatRs(inventoryValue)} note={t("{n} products", { n: items.length })} />

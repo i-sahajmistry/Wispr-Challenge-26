@@ -270,7 +270,7 @@ export default function Pos({ products, customers }: { products: InventoryItem[]
 
           <div className="flex items-baseline justify-between border-t border-line pt-4">
             <span className="text-lg font-semibold">{t("Total")}</span>
-            <span className="num text-[32px] font-bold">{formatINR(total)}</span>
+            <span className="num text-[26px] font-bold sm:text-[32px]">{formatINR(total)}</span>
           </div>
           {error && (
             <p role="alert" className="rounded-xl bg-danger-soft p-3 text-base font-medium text-danger">

@@ -201,7 +201,7 @@ export const v2: Record<string, string> = {
   // ---- home, voice controls, help (UI round after the merge)
   "Please speak in Hindi or English. Other languages are coming soon.": "कृपया हिन्दी या अंग्रेज़ी में बोलिए। दूसरी भाषाएँ जल्द आएँगी।",
   "Speak in Hindi or English (Hinglish is fine), the way you normally talk.": "हिन्दी या अंग्रेज़ी में बोलिए (दोनों मिलाकर भी चलेगा), जैसे आप रोज़ बात करते हैं।",
-  "Tap the mic while a reply is being read out to cut it off and give the next command.": "जवाब पढ़ा जा रहा हो तब माइक दबाइए: जवाब रुक जाएगा और आप अगली बात बोल सकते हैं।",
+  "While it is recording, tap the mic to stop. While a reply is being read out, tap it to cut the reply off and speak your next command.": "रिकॉर्डिंग चल रही हो तो माइक दबाकर रोकिए। जवाब पढ़ा जा रहा हो तब माइक दबाइए: जवाब रुक जाएगा और आप अगली बात बोल सकते हैं।",
   "Stop ends the conversation: the reply goes quiet and the mic stops listening. Saying “stop” or “bas” does the same.": "रोकें दबाने से बातचीत रुक जाती है: जवाब चुप हो जाता है और माइक सुनना बंद कर देता है। “रुको” या “बस” बोलने से भी यही होता है।",
   "Mute keeps the replies on screen but stops reading them out.": "आवाज़ बंद करने पर जवाब स्क्रीन पर दिखते रहते हैं, पर पढ़े नहीं जाते।",
   "Everything you can ask or say": "आप क्या-क्या पूछ या बोल सकते हैं",
@@ -232,4 +232,5 @@ export const v2: Record<string, string> = {
   "Who owes how much, and whom to call first.": "किस पर कितना उधार है, और पहले किसे फ़ोन करना है।",
   "Record by voice": "बोलकर दर्ज करें",
   "Sales, credit, repayments, goods received, stock counts, expenses, supplier payments, new customers and products, price changes. You always see a preview before anything is saved, and the last entry can be undone.": "बिक्री, उधार, वापसी, आया माल, स्टॉक की गिनती, खर्च, सप्लायर को भुगतान, नए ग्राहक और सामान, दाम बदलना। सेव होने से पहले आपको हमेशा झलक दिखती है, और आख़िरी एंट्री वापस ली जा सकती है।",
+  "Next 7 days": "अगले 7 दिन",
 };

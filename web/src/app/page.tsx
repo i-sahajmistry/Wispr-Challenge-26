@@ -17,7 +17,7 @@ import { addDays, istDate } from "@/lib/time";
 
 export default function Home() {
   return (
-    <main className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8">
+    <main className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 pb-14 pt-6 sm:px-6 sm:pt-8 lg:pb-8">
       <h1 className="sr-only">
         <Suspense fallback="Dukaan CFO">
           <HomeTitle />
@@ -84,7 +84,7 @@ async function Kpis() {
   const [books, cash, low] = await Promise.all([getPeriodBooks(yesterday, yesterday), getCashPosition(), getLowStock()]);
   const net = books.pnl.netProfitPaise;
   return (
-    <section aria-label={t("Your shop at a glance")} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <section aria-label={t("Your shop at a glance")} className="grid grid-cols-2 gap-3 sm:gap-4 [&>:last-child:nth-child(odd)]:col-span-2 sm:[&>:last-child:nth-child(odd)]:col-span-1 sm:grid-cols-2 xl:grid-cols-4">
       <StatCard
         href={`/profit?day=${yesterday}`}
         tone={net < 0 ? "red" : "green"}

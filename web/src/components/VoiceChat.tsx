@@ -330,13 +330,23 @@ export default function VoiceChat({
               ? t("Paused. Tap the mic to continue.")
               : t("Tap and speak");
   /**
-   * The mic: while it records, a tap finishes the sentence; otherwise it cuts off any reply being
-   * read out and listens for the next command straight away. Stop (below) ends the conversation.
+   * The mic:
+   * - recording: a tap stops recording. What was said is still answered, but the mic does not turn
+   *   itself back on afterwards (the hands-free conversation ends here);
+   * - a reply being read out: a tap cuts it off and starts recording the next command;
+   * - idle: a tap starts recording;
+   * - working out the answer: nothing (the reply is on its way).
+   * Stop (below) ends everything, including a reply being read out.
    */
   const tapMic = () => {
     unlockAudio();
-    if (recording) return voice.stop();
-    if (voice.state === "processing") return;
+    if (recording) {
+      turn.current++;
+      setSessionOn(false);
+      voice.stop();
+      return;
+    }
+    if (processing) return;
     turn.current++;
     quiet.current = 0;
     recorded.current = false;
@@ -366,9 +376,9 @@ export default function VoiceChat({
   const micLabel = recording ? t("Done speaking") : speaking ? t("Interrupt and speak") : t("Tap and speak");
   const micTone = recording ? "bg-danger shadow-red-900/25" : "bg-brand shadow-emerald-900/25 hover:bg-brand-dark";
   const controls = (compact: boolean) => {
-    const size = compact ? "h-11 w-11" : "min-h-12 px-4";
+    const size = compact ? "h-11 w-11" : "min-h-12 flex-1 px-3 sm:flex-none sm:px-4";
     return (
-      <div className="flex shrink-0 items-center gap-2">
+      <div className={`flex shrink-0 items-center gap-2 ${compact ? "" : "w-full sm:w-auto"}`}>
         <button
           type="button"
           onClick={stopAll}
@@ -410,15 +420,16 @@ export default function VoiceChat({
         <button
           type="button"
           onClick={tapMic}
+          disabled={processing}
           aria-pressed={recording}
           aria-label={micLabel}
-          className={`relative flex h-24 w-24 shrink-0 items-center justify-center rounded-full text-white shadow-xl transition hover:scale-[1.03] sm:h-28 sm:w-28 ${micTone}`}
+          className={`relative flex h-20 w-20 shrink-0 items-center justify-center rounded-full text-white shadow-xl transition enabled:hover:scale-[1.03] disabled:opacity-60 sm:h-28 sm:w-28 ${micTone}`}
         >
           {(recording || !session) && <span className={`absolute inset-0 animate-ping rounded-full opacity-20 ${recording ? "bg-danger" : "bg-brand"}`} />}
-          {recording ? <StopIcon size={44} className="relative" /> : <MicIcon size={52} className="relative" />}
+          {recording ? <StopIcon size={44} className="relative size-9 sm:size-11" /> : <MicIcon size={52} className="relative size-10 sm:size-[52px]" />}
         </button>
         <div className="min-w-0 flex-1">
-          {embedded && <p className="text-[24px] font-bold leading-tight">{t("Just speak…")} 🎙️</p>}
+          {embedded && <p className="text-xl font-bold leading-tight sm:text-[24px]">{t("Just speak…")} 🎙️</p>}
           <p className="min-h-7 text-xl font-bold" aria-live="polite" data-testid="voice-status">{status}</p>
           <p className="text-base text-muted">
             {session ? t("I keep listening. Say “stop” to pause.") : embedded ? t("Record sales, check stock or log credit by voice, in Hindi or English. We always ask before saving anything.") : t("🔒 Audio is not saved. Never share OTPs, bank details or Aadhaar.")}
@@ -453,14 +464,16 @@ export default function VoiceChat({
 
   // The slim bar that takes over when the mic box has scrolled away (Home only).
   const dockBar = embedded && docked && (
-    <div className="fixed left-1/2 top-[4.5rem] z-40 w-[min(36rem,calc(100%-2rem))] -translate-x-1/2 lg:left-[calc(50%+8rem)] lg:top-3">
+    // Phones and tablets: just above the bottom tab bar, where the thumb is. Desktop: at the top.
+    <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-1/2 z-40 w-[min(36rem,calc(100%-2rem))] -translate-x-1/2 lg:bottom-auto lg:left-[calc(50%+8rem)] lg:top-3">
       <div className="flex items-center gap-3 rounded-full border border-emerald-200 bg-card/95 p-1.5 pr-2 shadow-lg backdrop-blur">
         <button
           type="button"
           onClick={tapMic}
+          disabled={processing}
           aria-pressed={recording}
           aria-label={micLabel}
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white shadow ${micTone}`}
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white shadow disabled:opacity-60 ${micTone}`}
         >
           {recording ? <StopIcon size={20} /> : <MicIcon size={22} />}
         </button>
@@ -475,7 +488,7 @@ export default function VoiceChat({
     <Root className={embedded ? "flex w-full flex-col gap-4" : "mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8"}>
       {!embedded && (
         <div className="flex flex-col gap-1">
-          <h1 className="text-[28px] font-bold leading-tight sm:text-[32px]">{task === "sale" ? t("Record a Sale") : t("Voice assistant")}</h1>
+          <h1 className="text-2xl font-bold leading-tight sm:text-[32px]">{task === "sale" ? t("Record a Sale") : t("Voice assistant")}</h1>
           <p className="text-lg text-muted">
             {task === "sale" ? t("Say the items, quantity and payment. We will ask you before saving anything.") : t("Speak or type in Hindi or English. We will ask you before saving anything.")}
           </p>

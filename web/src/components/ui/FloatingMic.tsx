@@ -11,12 +11,14 @@ export default function FloatingMic() {
   const { t } = useI18n();
   if (pathname === "/" || pathname.startsWith("/assistant") || pathname.startsWith("/sell") || pathname.startsWith("/setup")) return null;
   return (
+    // Phones: a round mic button, so it covers less of the page. From 640px: the labelled pill.
     <Link
       href="/assistant?listen=1"
-      className="fixed bottom-24 right-4 lg:bottom-6 z-40 flex min-h-14 items-center gap-2 rounded-full bg-brand px-5 text-lg font-bold text-white shadow-lg shadow-emerald-900/20 hover:bg-brand-dark sm:right-6"
+      aria-label={t("Speak")}
+      className="fixed bottom-20 right-3 z-40 flex h-14 w-14 items-center justify-center gap-2 rounded-full bg-brand text-lg font-bold text-white shadow-lg shadow-emerald-900/20 hover:bg-brand-dark sm:bottom-24 sm:right-6 sm:w-auto sm:px-5 lg:bottom-6"
     >
       <MicIcon size={26} />
-      {t("Speak")}
+      <span className="hidden sm:inline">{t("Speak")}</span>
     </Link>
   );
 }

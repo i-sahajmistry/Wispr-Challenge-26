@@ -53,7 +53,7 @@ async function Report({ searchParams }: { searchParams: PageProps<"/sales">["sea
     <>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-bold leading-tight sm:text-[32px]">{isToday ? t("Today's Report") : t("Daily Report")}</h1>
+          <h1 className="text-2xl font-bold leading-tight sm:text-[32px]">{isToday ? t("Today's Report") : t("Daily Report")}</h1>
           <p className="text-lg text-muted">
             {formatWeekday(at(day), locale)}, {formatDate(at(day), locale)}
             {isToday && ` · ${t("so far")}`}
@@ -76,7 +76,7 @@ async function Report({ searchParams }: { searchParams: PageProps<"/sales">["sea
         </nav>
       </div>
 
-      <section aria-label={t("Day summary")} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section aria-label={t("Day summary")} className="grid grid-cols-2 gap-3 sm:gap-4 [&>:last-child:nth-child(odd)]:col-span-2 sm:[&>:last-child:nth-child(odd)]:col-span-1 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard icon={<ReceiptIcon size={30} />} label={t("Total Sales")} value={formatINR(summary.salesPaise)} note={t("{n} bills", { n: summary.bills })} />
         <StatCard icon={<WalletIcon size={30} />} tone="blue" label={t("Money Received")} value={formatINR(summary.collectedPaise)} note={t("cash + UPI")} />
         <StatCard icon={<UsersIcon size={30} />} tone="amber" label={t("Credit Given")} value={formatINR(summary.udharGivenPaise)} note={t("not paid yet")} />

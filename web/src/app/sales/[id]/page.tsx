@@ -31,7 +31,7 @@ async function Bill({ params }: { params: PageProps<"/sales/[id]">["params"] }) 
     <>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-[28px] font-bold leading-tight sm:text-[32px]">{t("Bill")}</h1>
+          <h1 className="text-2xl font-bold leading-tight sm:text-[32px]">{t("Bill")}</h1>
           <p className="text-lg text-muted">
             {formatDate(bill.at, locale)}, {formatTime(bill.at, locale)}
           </p>

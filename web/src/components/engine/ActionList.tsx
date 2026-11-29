@@ -25,13 +25,13 @@ export default function ActionList({ actions }: { actions: ActionRow[] }) {
           const Ico = ICON[a.kind] ?? ChartIcon;
           return (
             <li key={i} className="flex items-start gap-3 py-3">
-              <span className="mt-1 text-muted"><Ico size={24} /></span>
+              <span className="mt-1 hidden text-muted sm:block"><Ico size={24} /></span>
               <div className="min-w-0 flex-1">
-                <p className="flex flex-wrap items-center gap-2 text-lg font-bold">{a.title} <Badge tone={a.tone}>{a.label}</Badge></p>
-                <p className="text-base text-muted">{a.detail}</p>
+                <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base font-bold leading-snug sm:text-lg">{a.title} <Badge tone={a.tone}>{a.label}</Badge></p>
+                <p className="mt-0.5 text-sm text-muted sm:text-base">{a.detail}</p>
                 {a.link && <Link href={a.link.href} className="inline-flex min-h-10 items-center text-base font-semibold text-brand-dark hover:underline">{a.link.text} →</Link>}
               </div>
-              <span className="num shrink-0 text-lg font-bold">{a.impact}</span>
+              <span className="num shrink-0 text-base font-bold sm:text-lg">{a.impact}</span>
             </li>
           );
         })}

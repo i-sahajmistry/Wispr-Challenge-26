@@ -90,7 +90,7 @@ async function Books({ searchParams }: { searchParams: PageProps<"/profit">["sea
     <>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-bold leading-tight sm:text-[32px]">{t("Profit & Cash")}</h1>
+          <h1 className="text-2xl font-bold leading-tight sm:text-[32px]">{t("Profit & Cash")}</h1>
           <p className="text-lg text-muted">{label}</p>
         </div>
         <nav aria-label={t("Change period")} className="flex flex-wrap gap-2">
@@ -110,13 +110,13 @@ async function Books({ searchParams }: { searchParams: PageProps<"/profit">["sea
         </nav>
       </div>
 
-      <nav aria-label={t("Period")} className="flex flex-wrap gap-2">
+      <nav aria-label={t("Period")} className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
         {chips.map((c) => (
           <Link
             key={c.label}
             href={c.href}
             aria-current={c.on ? "page" : undefined}
-            className={`flex min-h-12 items-center rounded-full border px-5 text-base font-semibold ${c.on ? "border-brand bg-brand text-white" : "border-line bg-card hover:border-brand"}`}
+            className={`flex min-h-12 shrink-0 items-center whitespace-nowrap rounded-full border px-4 text-base font-semibold sm:px-5 ${c.on ? "border-brand bg-brand text-white" : "border-line bg-card hover:border-brand"}`}
           >
             {c.label}
           </Link>
@@ -146,7 +146,7 @@ function Summary({ books, t }: { books: PeriodBooks; t: T; locale: Locale }) {
     : cashChange >= 0 ? t("Sales were {sales}, and the real profit is {net}. Money in the cash drawer and bank went up by {change}.", v) : t("Sales were {sales}, and the real profit is {net}. Money in the cash drawer and bank went down by {change}.", v);
   return (
     <>
-      <section aria-label={t("Summary")} className="grid gap-4 sm:grid-cols-3">
+      <section aria-label={t("Summary")} className="grid grid-cols-2 gap-3 sm:gap-4 [&>:last-child:nth-child(odd)]:col-span-2 sm:[&>:last-child:nth-child(odd)]:col-span-1 sm:grid-cols-3">
         <StatCard
           icon={<ChartIcon size={30} />}
           tone={loss ? "red" : "green"}

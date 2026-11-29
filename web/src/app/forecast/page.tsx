@@ -37,7 +37,7 @@ async function Forecast() {
   return (
     <>
       {title}
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label={t("Forecast summary")}>
+      <section className="grid grid-cols-2 gap-3 sm:gap-4 [&>:last-child:nth-child(odd)]:col-span-2 sm:[&>:last-child:nth-child(odd)]:col-span-1 sm:grid-cols-2 xl:grid-cols-4" aria-label={t("Forecast summary")}>
         <StatCard icon={<WalletIcon size={30} />} tone="blue" label={t("Cash + bank today")} value={inr(c.now)} note={t("cash drawer and bank together")} />
         <StatCard icon={<ChartIcon size={30} />} tone="green" label={t("Likely in {n} days", { n })} value={inr(c.p50[n - 1])} note={t("range {low} to {high}", { low: inr(c.p10[n - 1]), high: inr(c.p90[n - 1]) })} />
         <StatCard icon={<AlertIcon size={30} />} tone={crunch ? "red" : "green"} label={t("Cash crunch risk")} value={crunch ? t("Day {n}", { n: crunch }) : t("None seen")} note={crunch ? t("cash may run out; see the red days below") : t("no day above 20% risk")} />
@@ -60,8 +60,8 @@ async function Forecast() {
           <CardHeader icon={<ClockIcon size={26} />} title={t("Payments falling due (next 14 days)")} />
           <ul className="divide-y divide-line">
             {position.dues.map((d, i) => (
-              <li key={i} className="flex items-center justify-between gap-3 py-3 text-lg">
-                <span><b>{t(d.title)}</b> <span className="text-muted">· {when(d.on)}</span></span>
+              <li key={i} className="flex items-center justify-between gap-3 py-3 text-base sm:text-lg">
+                <span className="min-w-0"><b>{t(d.title)}</b> <span className="whitespace-nowrap text-muted">· {when(d.on)}</span></span>
                 <b className="num">{formatRs(d.amountPaise)}</b>
               </li>
             ))}
@@ -72,17 +72,17 @@ async function Forecast() {
       <Card>
         <CardHeader title={t("Stock: what runs out, and when")} />
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-base">
+          <table className="w-full text-left text-sm sm:text-base">
             <thead className="text-sm text-muted">
-              <tr><th className="py-2 pr-3">{t("Product")}</th><th className="pr-3">{t("In stock")}</th><th className="pr-3">{t("Next 7 days (likely range)")}</th><th className="pr-3">{t("Runs out")}</th><th>{t("Buy")}</th></tr>
+              <tr><th className="py-2 pr-2 sm:pr-3">{t("Product")}</th><th className="pr-2 sm:pr-3">{t("In stock")}</th><th className="pr-2 sm:pr-3"><span className="sm:hidden">{t("Next 7 days")}</span><span className="hidden sm:inline">{t("Next 7 days (likely range)")}</span></th><th className="pr-2 sm:pr-3">{t("Runs out")}</th><th>{t("Buy")}</th></tr>
             </thead>
             <tbody className="divide-y divide-line">
               {[...low, ...rest].map((s) => (
                 <tr key={s.id}>
-                  <td className="py-3 pr-3 font-semibold">{s.name}</td>
-                  <td className="num pr-3">{Math.round(s.on_hand * 10) / 10}</td>
-                  <td className="num pr-3">{Math.round(s.demand_7d)} <span className="text-muted">({Math.round(s.p10_7d)}–{Math.round(s.p90_7d)})</span></td>
-                  <td className="pr-3">
+                  <td className="py-3 pr-2 font-semibold sm:pr-3">{s.name}</td>
+                  <td className="num pr-2 sm:pr-3">{Math.round(s.on_hand * 10) / 10}</td>
+                  <td className="num pr-2 sm:pr-3">{Math.round(s.demand_7d)} <span className="hidden text-muted sm:inline">({Math.round(s.p10_7d)}–{Math.round(s.p90_7d)})</span></td>
+                  <td className="pr-2 sm:pr-3">
                     {s.days_left < 1 ? <Badge tone="red">{t("Out now")}</Badge> : s.days_left < 4 ? <Badge tone="red">{s.stockout_on ? when(s.stockout_on) : t("soon")}</Badge> : s.days_left < 7 ? <Badge tone="amber">{s.stockout_on ? when(s.stockout_on) : t("this week")}</Badge> : <span className="text-muted">{s.days_left > 60 ? t("60+ days") : t("{n} days", { n: Math.round(s.days_left) })}</span>}
                   </td>
                   <td className="num font-semibold">{s.buy > 0 ? s.buy : "-"}</td>

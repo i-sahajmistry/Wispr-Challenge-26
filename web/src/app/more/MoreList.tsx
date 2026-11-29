@@ -10,7 +10,7 @@ export default function MoreList() {
   return (
     <>
       <div className="flex flex-col gap-1">
-        <h1 className="text-[28px] font-bold leading-tight sm:text-[32px]">{t("More")}</h1>
+        <h1 className="text-2xl font-bold leading-tight sm:text-[32px]">{t("More")}</h1>
         
       </div>
       <section aria-label={t("Language")} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-card p-4 shadow-sm">

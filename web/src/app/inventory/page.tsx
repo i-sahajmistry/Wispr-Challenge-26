@@ -48,7 +48,7 @@ async function Inventory({ searchParams }: { searchParams: PageProps<"/inventory
   return (
     <>
       <PageTitle title={t("Inventory")} subtitle={t("What is on the shelf, what is running short and what is not selling.")} />
-      <section aria-label={t("Inventory summary")} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section aria-label={t("Inventory summary")} className="grid grid-cols-2 gap-3 sm:gap-4 [&>:last-child:nth-child(odd)]:col-span-2 sm:[&>:last-child:nth-child(odd)]:col-span-1 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard icon={<BoxIcon size={30} />} tone="blue" label={t("Inventory value")} value={formatRs(valuePaise)} note={t("{n} products, at buying price", { n: items.length })} />
         <StatCard
           href="/inventory?filter=low"

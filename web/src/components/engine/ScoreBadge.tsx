@@ -19,7 +19,7 @@ export default async function ScoreBadge({ variant }: { variant: "sidebar" | "ch
   const { score, p_cashout } = r.data;
   if (variant === "chip") {
     return (
-      <Link href="/forecast" aria-label={t("Survival score {score} of 100", { score })} className={`num flex h-11 shrink-0 items-center gap-1 rounded-full px-3 text-base font-bold ${chipTone(score)}`}>
+      <Link href="/forecast" aria-label={t("Survival score {score} of 100", { score })} className={`num flex h-9 shrink-0 items-center gap-1 rounded-full px-2.5 text-sm font-bold sm:h-10 sm:px-3 sm:text-base ${chipTone(score)}`}>
         {score}
         <span className="hidden text-xs font-semibold opacity-80 min-[420px]:inline">/100</span>
       </Link>

@@ -49,7 +49,7 @@ async function Khata({ params }: { params: PageProps<"/customers/[id]">["params"
             {customer.name.charAt(0)}
           </span>
           <div>
-            <h1 className="text-[28px] font-bold leading-tight sm:text-[32px]">{customer.name}</h1>
+            <h1 className="text-2xl font-bold leading-tight sm:text-[32px]">{customer.name}</h1>
             {customer.notes && <p className="text-muted">{customer.notes}</p>}
           </div>
         </div>
@@ -64,7 +64,7 @@ async function Khata({ params }: { params: PageProps<"/customers/[id]">["params"
         )}
       </div>
 
-      <section aria-label={t("Account summary")} className="grid gap-4 sm:grid-cols-3">
+      <section aria-label={t("Account summary")} className="grid grid-cols-2 gap-3 sm:gap-4 [&>:last-child:nth-child(odd)]:col-span-2 sm:[&>:last-child:nth-child(odd)]:col-span-1 sm:grid-cols-3">
         <StatCard
           icon={<WalletIcon size={30} />}
           tone={balancePaise > 0 ? "amber" : "green"}

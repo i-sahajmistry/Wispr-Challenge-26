@@ -50,7 +50,7 @@ async function Expenses() {
   return (
     <>
       <PageTitle title={t("Expenses")} subtitle={t("Everything you pay to run the shop. It all flows into your profit and cash.")} />
-      <section aria-label={t("Expense summary")} className="grid gap-4 sm:grid-cols-3">
+      <section aria-label={t("Expense summary")} className="grid grid-cols-2 gap-3 sm:gap-4 [&>:last-child:nth-child(odd)]:col-span-2 sm:[&>:last-child:nth-child(odd)]:col-span-1 sm:grid-cols-3">
         <StatCard href="/profit" icon={<ReceiptIcon size={30} />} tone="amber" label={t("Spent this month")} value={formatRs(monthTotal)} note={t("See the effect on profit →")} />
         <StatCard icon={<AlertIcon size={30} />} tone={fixed.length ? "blue" : "gray"} label={t("Monthly bills to pay")} value={formatRs(fixed.reduce((s, f) => s + f.amountPaise, 0))} note={t("{n} fixed costs set up", { n: fixed.length })} />
         <StatCard icon={<TruckIcon size={30} />} tone={payables.overduePaise > 0 ? "red" : "blue"} label={t("Owed to suppliers")} value={formatRs(payables.totalPaise)} note={payables.overduePaise > 0 ? t("{amount} is overdue", { amount: formatRs(payables.overduePaise) }) : t("Nothing overdue")} />

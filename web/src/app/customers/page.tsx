@@ -39,7 +39,7 @@ async function Customers() {
   return (
     <>
       <PageTitle title={t("Customer Credit")} subtitle={t("Who owes how much, and since when.")} />
-      <section aria-label={t("Credit summary")} className="grid gap-4 sm:grid-cols-2">
+      <section aria-label={t("Credit summary")} className="grid grid-cols-2 gap-3 sm:gap-4 [&>:last-child:nth-child(odd)]:col-span-2 sm:[&>:last-child:nth-child(odd)]:col-span-1 sm:grid-cols-2">
         <StatCard icon={<WalletIcon size={30} />} tone="amber" label={t("Total Credit to Collect")} value={formatINR(total)} note={t("from {n} customers", { n: owing.length })} />
         <StatCard icon={<UsersIcon size={30} />} tone="blue" label={t("Regular Customers")} value={String(customers.length)} note={t("in your ledger")} />
       </section>
