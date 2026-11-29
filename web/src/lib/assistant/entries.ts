@@ -32,6 +32,8 @@ export type Action =
   | { type: "sale"; lang: Lang; customerId: string | null; newCustomer: string | null; newCustomerPhone?: string | null; setPhone?: string | null; customerName: string | null; items: SaleLine[]; method: "cash" | "upi" | "credit" | "mixed"; paidPaise: number | null }
   | { type: "credit"; lang: Lang; customerId: string | null; newCustomer: string | null; newCustomerPhone?: string | null; setPhone?: string | null; customerName: string; amountPaise: number }
   | { type: "payment"; lang: Lang; customerId: string; customerName: string; amountPaise: number; method: "cash" | "upi"; allowAdvance: boolean }
+  | { type: "payments"; lang: Lang; lines: { customerId: string; customerName: string; amountPaise: number; method: "cash" | "upi"; allowAdvance: boolean }[] }
+  | { type: "payments_undo"; lang: Lang; ids: string[]; what: string }
   | { type: "stock_in"; lang: Lang; supplierName: string | null; items: StockLine[]; paidPaise: number | null; method?: "cash" | "upi"; updateCost: boolean; dueInDays?: number | null }
   | { type: "adjust"; lang: Lang; items: AdjustLine[] }
   | { type: "customer"; lang: Lang; name: string; phone: string | null }
@@ -510,6 +512,60 @@ async function draftPayment(intent: Intent, catalog: Catalog, text: string): Pro
           { label: pick(lang, "ग्राहक", "Customer"), value: name },
           { label: pick(lang, "मिला", "Received"), value: `${inr(amountPaise)} (${pick(lang, howHi, how)})`, tone: "green" },
           { label: pick(lang, "बाकी उधार", "Credit left"), value: after >= 0 ? inr(after) : pick(lang, `${inr(-after)} अग्रिम`, `${inr(-after)} advance`), tone: after > 0 ? "amber" : "green" },
+        ],
+      },
+    },
+  };
+}
+
+/** Words that mean "everything they owed": a payment with no amount is only taken as the full balance when one of these was said. */
+const PAID_IN_FULL = /\b(chuk\w*|clear|poora|pura|sab|saara|sara|hisaab|hisab|settle\w*|full|whole|all)\b/;
+
+/**
+ * Several customers paying back in one message. Every one is checked before anything is drafted (a name that is
+ * unclear or an amount not said stops the whole entry with a question), and all are saved or none.
+ */
+async function draftPayments(intent: Intent, catalog: Catalog, text: string): Promise<Draft> {
+  const lang = intent.language;
+  const db = await getDb();
+  const t = normalize(text);
+  const lines: { customerId: string; customerName: string; amountPaise: number; method: "cash" | "upi"; allowAdvance: boolean; balance: number }[] = [];
+  for (const p of intent.payments) {
+    const m = resolve(p.customer, catalog.customers);
+    if (m.status === "ambiguous") return { reply: whichOne(lang, p.customer, m.options, text, "customer") };
+    if (m.status === "none") {
+      const guess = m.suggestions[0];
+      return {
+        reply: {
+          reply: pick(lang, `"${p.customer}" का कोई खाता नहीं मिला।${guess ? ` क्या आपका मतलब ${guess.name} था?` : ""}`, `No account found for "${p.customer}".${guess ? ` Did you mean ${guess.name}?` : ""}`),
+          options: guess ? [{ label: guess.name, say: withName(text, p.customer, guess.name) }] : undefined,
+        },
+      };
+    }
+    if (lines.some((l) => l.customerId === m.entry.id)) continue; // the same person said twice
+    const name = m.entry.name;
+    const balance = await getCustomerBalance(db, m.entry.id);
+    if (!p.amount_rupees && !PAID_IN_FULL.test(t)) return { reply: { reply: pick(lang, `${name} ने कितने रुपये दिए?`, `How much did ${name} pay?`) } };
+    const amountPaise = p.amount_rupees ? paise(p.amount_rupees) : balance;
+    if (amountPaise <= 0) return { reply: { reply: pick(lang, `${name} का कोई उधार बाकी नहीं है। कितने रुपये मिले?`, `${name} has no credit pending. How much did they pay?`) } };
+    lines.push({ customerId: m.entry.id, customerName: name, amountPaise, method: p.payment_method === "upi" || intent.payment_method === "upi" ? "upi" : "cash", allowAdvance: amountPaise > balance, balance });
+  }
+  if (lines.length === 1) return draftPayment({ ...intent, customer: lines[0].customerName, amount_rupees: intent.payments[0].amount_rupees, payments: [] }, catalog, text);
+  const total = lines.reduce((s, l) => s + l.amountPaise, 0);
+  const advance = lines.filter((l) => l.allowAdvance);
+  const list = lines.map((l) => `${l.customerName} ${inr(l.amountPaise)}`).join(", ");
+  return {
+    action: { type: "payments", lang, lines: lines.map((l) => ({ customerId: l.customerId, customerName: l.customerName, amountPaise: l.amountPaise, method: l.method, allowAdvance: l.allowAdvance })) },
+    preview: {
+      reply: pick(lang, `${lines.length} लोगों से कुल ${inr(total)} मिले: ${list}।${advance.length ? ` ${advance.map((l) => l.customerName).join(", ")} का उधार इससे कम है, बाकी एडवांस जमा होगा।` : ""} ${SAVE_Q(lang)}`, `${inr(total)} received from ${lines.length} customers: ${list}.${advance.length ? ` ${advance.map((l) => l.customerName).join(", ")} owe less than this, so the rest is held as advance.` : ""} ${SAVE_Q(lang)}`),
+      card: {
+        title: pick(lang, `${lines.length} भुगतान मिले`, `${lines.length} payments received`),
+        rows: [
+          ...lines.map((l) => {
+            const left = l.balance - l.amountPaise;
+            return { label: l.customerName, value: `${inr(l.amountPaise)} → ${left > 0 ? pick(lang, `${inr(left)} बाकी`, `${inr(left)} left`) : left < 0 ? pick(lang, `${inr(-left)} अग्रिम`, `${inr(-left)} advance`) : pick(lang, "पूरा चुका", "cleared")}`, tone: left > 0 ? ("amber" as const) : ("green" as const) };
+          }),
+          { label: pick(lang, "कुल मिला", "Total received"), value: inr(total), tone: "green" as const },
         ],
       },
     },
@@ -1108,7 +1164,7 @@ async function draftFor(intent: Intent, catalog: Catalog, text: string): Promise
     case "record_credit":
       return draftCredit(intent, catalog, text);
     case "record_payment":
-      return draftPayment(intent, catalog, text);
+      return (intent.payments ?? []).length >= 2 ? draftPayments(intent, catalog, text) : draftPayment(intent, catalog, text);
     case "add_stock":
       return draftStockIn(intent, catalog, text);
     case "adjust_stock":
@@ -1196,6 +1252,27 @@ async function execute(tx: Executor, a: Action): Promise<{ resultId: string | nu
           reply: pick(lang, `${done}${a.customerName} से ${rs(a.amountPaise)} मिल गए। ${left > 0 ? `अब ${rs(left)} बाकी है।` : left < 0 ? `${rs(-left)} अग्रिम जमा है।` : "उधार पूरा चुक गया।"}`, `${done}${rs(a.amountPaise)} received from ${a.customerName}. ${left > 0 ? `${rs(left)} is still due.` : left < 0 ? `${rs(-left)} is held as advance.` : "Their credit is fully paid."}`),
           card: { title: a.customerName, rows: [{ label: pick(lang, "बाकी उधार", "Credit left"), value: rs(Math.max(left, 0)), tone: left > 0 ? "amber" : "green" }], link: { label: pick(lang, "खाता देखिए", "View ledger"), href: `/customers/${a.customerId}` } },
         },
+      };
+    }
+    case "payments": {
+      const done_ = [];
+      for (const l of a.lines) done_.push({ l, r: await recordPayment(tx, { customerId: l.customerId, amountPaise: l.amountPaise, method: l.method, allowAdvance: l.allowAdvance }) });
+      const total = done_.reduce((sum, x) => sum + x.l.amountPaise, 0);
+      const status = (left: number) => (left > 0 ? pick(lang, `${rs(left)} बाकी`, `${rs(left)} left`) : left < 0 ? pick(lang, `${rs(-left)} अग्रिम`, `${rs(-left)} advance`) : pick(lang, "पूरा चुका", "cleared"));
+      return {
+        resultId: done_[0].r.entry.id,
+        revert: { type: "payments_undo", lang, ids: done_.map((x) => x.r.entry.id), what: pick(lang, `${done_.length} लोगों से मिले ${rs(total)}`, `${rs(total)} received from ${done_.length} customers`) },
+        reply: {
+          reply: pick(lang, `${done}${done_.length} लोगों से कुल ${rs(total)} मिल गए: ${done_.map((x) => `${x.l.customerName} (${status(x.r.balancePaise)})`).join(", ")}।`, `${done}${rs(total)} received from ${done_.length} customers: ${done_.map((x) => `${x.l.customerName} (${status(x.r.balancePaise)})`).join(", ")}.`),
+          card: { title: pick(lang, "भुगतान सेव हुए", "Payments saved"), rows: [...done_.map((x) => ({ label: x.l.customerName, value: status(x.r.balancePaise), tone: x.r.balancePaise > 0 ? ("amber" as const) : ("green" as const) })), { label: pick(lang, "कुल मिला", "Total received"), value: rs(total), tone: "green" as const }], link: { label: pick(lang, "ग्राहक देखिए", "View customers"), href: "/customers" } },
+        },
+      };
+    }
+    case "payments_undo": {
+      for (const id of [...a.ids].reverse()) await removeLedgerEntry(tx, id);
+      return {
+        resultId: a.ids[0],
+        reply: { reply: pick(lang, `${done}हटा दिया: ${a.what}।`, `${done}Taken back: ${a.what}.`), card: { title: pick(lang, "एंट्री हटा दी", "Entries removed"), rows: [{ label: pick(lang, "हटाया", "Removed"), value: a.what, tone: "red" as const }], link: { label: pick(lang, "ग्राहक देखिए", "View customers"), href: "/customers" } } },
       };
     }
     case "stock_in": {
@@ -1363,7 +1440,7 @@ export async function savePending(action: Action): Promise<string> {
 
 const EXPIRES_MS = 15 * 60_000;
 
-const INTENT_OF: Record<Action["type"], IntentName> = { sale: "record_sale", credit: "record_credit", payment: "record_payment", stock_in: "add_stock", adjust: "adjust_stock", customer: "add_customer", expense: "record_expense", expense_undo: "undo_entry", product: "add_product", product_update: "update_product", product_remove: "remove_product", undo: "undo_entry", supplier_payment: "pay_supplier", supplier_undo: "undo_entry" };
+const INTENT_OF: Record<Action["type"], IntentName> = { sale: "record_sale", credit: "record_credit", payment: "record_payment", payments: "record_payment", payments_undo: "undo_entry", stock_in: "add_stock", adjust: "adjust_stock", customer: "add_customer", expense: "record_expense", expense_undo: "undo_entry", product: "add_product", product_update: "update_product", product_remove: "remove_product", undo: "undo_entry", supplier_payment: "pay_supplier", supplier_undo: "undo_entry" };
 
 /** What kind of entry is waiting (for reading a change to it: "tel bhi jodo"), or null if none. */
 export async function pendingIntent(id: string): Promise<IntentName | null> {

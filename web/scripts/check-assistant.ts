@@ -139,6 +139,21 @@ for (const [text, intent, fields] of entries) {
   check(got.intent === intent && !wrong.length, `entry "${text}"`, `${got.intent} ${JSON.stringify(view)}`);
 }
 
+// Several customers paying back in one message: one payment per name, each with its own amount (none = paid everything).
+const many: [string, { customer: string; amount_rupees: number | null; payment_method: string | null }[]][] = [
+  ["Sunita ne 200 aur Deepak ne 500 rupaye diye", [{ customer: "Sunita Verma", amount_rupees: 200, payment_method: null }, { customer: "Deepak Yadav", amount_rupees: 500, payment_method: null }]],
+  ["Sunita aur Deepak ne apna udhaar chuka diya", [{ customer: "Sunita Verma", amount_rupees: null, payment_method: null }, { customer: "Deepak Yadav", amount_rupees: null, payment_method: null }]],
+  ["Sunita ne 300 UPI se aur Deepak ne 150 cash diye", [{ customer: "Sunita Verma", amount_rupees: 300, payment_method: "upi" }, { customer: "Deepak Yadav", amount_rupees: 150, payment_method: "cash" }]],
+  ["Deepak ne 100, Sunita ne 250 aur Rahul ne 70 diye", [{ customer: "Deepak Yadav", amount_rupees: 100, payment_method: null }, { customer: "Sunita Verma", amount_rupees: 250, payment_method: null }, { customer: "Rahul Kashyap", amount_rupees: 70, payment_method: null }]],
+];
+for (const [text, payments] of many) {
+  const got = parseTextWithRules(text, catalog);
+  check(got.intent === "record_payment" && got.customer === null && JSON.stringify(got.payments) === JSON.stringify(payments), `several payers "${text}"`, JSON.stringify(got.payments));
+}
+check(parseTextWithRules("Sunita ne 200 rupaye diye", catalog).payments.length === 0, "one payer stays a single payment", "");
+check(parseTextWithRules("Sunita aur Deepak ka kitna udhaar hai?", catalog).payments.length === 0, "a question about two customers is not a payment", "");
+check(parseTextWithRules("Sunita aur Deepak ko 2 Parle-G becha", catalog).payments.length === 0, "two customers buying is not a payment", "");
+
 // Changing what's already recorded, through the keyword parser.
 type ChangeFields = Partial<{ product: string | null; price: number | null; cost: number | null; min_stock: number | null; customer: string | null; entry_kind: string | null }>;
 const changes: [string, IntentName | "not_a_change", ChangeFields][] = [

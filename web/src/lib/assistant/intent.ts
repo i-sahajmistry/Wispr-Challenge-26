@@ -114,6 +114,8 @@ export const IntentSchema = z.object({
   expense_category: z.enum(EXPENSE_CATEGORIES).nullable(),
   /** record_expense: a few words on what or who it was for, if said. */
   note: z.string().nullable(),
+  /** record_payment when SEVERAL customers paid back: one item per customer ("Sharma ne 500, Mohan ne 300 diye"). amount_rupees null = that customer paid everything they owed. When used, customer and amount_rupees stay null. */
+  payments: z.array(z.object({ customer: z.string(), amount_rupees: z.number().nullable(), payment_method: z.enum(["cash", "upi"]).nullable() })),
   /** add_stock: the bill is to be paid in this many days ("10 din baad denge" 10, "agle hafte" 7); null if not said. */
   due_in_days: z.number().nullable(),
 });
@@ -139,6 +141,8 @@ Intents:
 - record_sale: items were sold. "2 kilo chawal aur ek Maggi becha", "Sunita ko 2 Parle-G udhaar diye" (items on credit is still record_sale; with part paid now: payment_method "credit" and paid_rupees, e.g. "2 kilo cheeni, 50 diye baaki udhaar")
 - record_credit: udhaar for an amount, without naming items. "Ramesh ke khaate mein 300 likh do", "Sunita ko 500 ka saamaan udhaar diya"
 - record_payment: a customer paid back udhaar. "Deepak ne 200 rupaye diye", "Sunita ne udhaar chuka diya"
+  SEVERAL customers paying back in one message ("Sharma ne 500 aur Mohan ne 300 diye", "Sunita aur Rekha ne udhaar chuka diya"):
+  fill payments with one item per customer (name as said, amount_rupees if said for that customer, null if they paid everything they owed) and leave customer and amount_rupees null.
   A customer BUYING goods is never record_payment: "Rahul ne 70 ka saamaan kharida/liya" is record_sale with customer "Rahul",
   amount_rupees 70 and no items (with udhaar said, "Rahul ne 70 ka udhaar liya", it is record_credit).
 - add_stock: goods came in from a supplier. "20 kilo cheeni aayi", "Sharma se 50 Parle-G aaye",
@@ -446,7 +450,7 @@ export function parseWithRules(text: string, found: { products: Mention[]; custo
     intent: "unsupported", language: english ? "english" : "hinglish", products: found.products.map((m) => m.name), customer: found.customer,
     period: periods[0] ?? null, date: null, compare_to: periods[1] ?? null,
     items: [], amount_rupees: null, paid_rupees: null, payment_method: null, supplier: null, phone: null, stock_change: null, scenario: null, percent: null,
-    new_name: null, min_stock: null, entry_kind: null, days_ago: null, due_in_days: null, expense_category: null, note: null,
+    new_name: null, min_stock: null, entry_kind: null, days_ago: null, due_in_days: null, expense_category: null, note: null, payments: [],
   };
   const entry = { items, amount_rupees: amounts[0] ?? null, payment_method, customer, supplier: found.supplier, phone: t.match(/\b[6-9]\d{9}\b/)?.[0] ?? null };
 
@@ -514,8 +518,33 @@ export function parseWithRules(text: string, found: { products: Mention[]; custo
   return base;
 }
 
+/**
+ * "Sharma ne 500 aur Mohan ne 300 diye": several customers paying back. Each name owns the words up to the next
+ * name, so its amount is the first number in that stretch (none = they paid everything).
+ */
+function severalPayments(text: string, catalog: Catalog) {
+  const people = findMentions(text, catalog.customers);
+  if (people.length < 2) return null;
+  const t = normalize(text);
+  // A product named in the sentence means a sale, except words that are also names or "diya"/"diye" (the clay lamp).
+  const named = new Set([...people.map((m) => m.key), "diya", "diye"]);
+  if (findMentions(text, catalog.products).some((m) => !named.has(m.key))) return null;
+  if (!PAID_BACK.test(t) || customerBought(t)) return null;
+  const at = (key: string) => ` ${t} `.indexOf(` ${key} `);
+  return people.map((m, i) => {
+    const stretch = t.slice(Math.max(0, at(m.key)), i + 1 < people.length ? at(people[i + 1].key) : undefined);
+    const method: "cash" | "upi" | null = /\b(upi|gpay|phonepe|paytm|online)\b/.test(stretch) ? "upi" : /\b(cash|nakad|naqad)\b/.test(stretch) ? "cash" : null;
+    return { customer: m.entry.name, amount_rupees: numbersIn(stretch.replace(m.key, " "))[0] ?? null, payment_method: method };
+  });
+}
+
 /** The keyword parser with names looked up in the shop's catalog. */
 export function parseTextWithRules(text: string, catalog: Catalog): Intent {
+  const many = severalPayments(text, catalog);
+  if (many) {
+    const base = parseWithRules(text, { products: [], customer: null, supplier: null });
+    return { ...base, intent: "record_payment", customer: null, payments: many };
+  }
   const person = findMentions(text, catalog.customers)[0];
   // "Mohan" with Mohan Lal and Mohan Singh both customers: keep the name as said, so the draft
   // offers both instead of the parser quietly picking one.

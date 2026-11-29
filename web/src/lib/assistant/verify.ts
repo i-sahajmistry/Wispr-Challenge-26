@@ -118,5 +118,18 @@ export function verifyEntry(intent: Intent, text: string, userText: string, cata
     }
   }
 
-  return { ...intent, intent: name, items, paid_rupees: paid, stock_change, payment_method, min_stock, supplier, days_ago };
+  // Several customers paying back at once: the customers the owner named (the keyword parser's reading is the
+  // safety net when the LLM saw only one), and only amounts that were really said (none = they paid everything).
+  let { customer, amount_rupees } = intent;
+  let payments: Intent["payments"] = [];
+  if (name === "record_payment") {
+    const said = intent.payments.length >= 2 ? intent.payments : rules.payments.length >= 2 ? rules.payments : [];
+    payments = said.map((p) => ({ ...p, amount_rupees: keep(p.amount_rupees), payment_method: p.payment_method ?? (payment_method === "upi" ? "upi" : null) }));
+    if (payments.length >= 2) {
+      customer = null;
+      amount_rupees = null;
+    } else payments = [];
+  }
+
+  return { ...intent, intent: name, items, paid_rupees: paid, stock_change, payment_method, min_stock, supplier, days_ago, customer, amount_rupees, payments };
 }
