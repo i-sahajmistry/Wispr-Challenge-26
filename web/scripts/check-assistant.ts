@@ -2,7 +2,7 @@
 // without the database: the catalog is built from the seed data. Run: npm run assistant:check
 import { parseTextWithRules, quickAnswer, wasSaid, type Intent, type IntentName, type Item } from "../src/lib/assistant/intent";
 import { customerEntry, productEntry, resolve, supplierEntry, type Catalog } from "../src/lib/assistant/resolve";
-import { verifyEntry } from "../src/lib/assistant/verify";
+import { stockBought, verifyEntry } from "../src/lib/assistant/verify";
 import { examplesFor } from "../src/lib/examples";
 import { saySizes } from "../src/lib/speech/hinglish";
 import { CUSTOMERS, PRODUCTS, SUPPLIERS } from "../src/lib/db/seed-data";
@@ -256,6 +256,9 @@ const repairs: [string, string, Intent, (i: Intent) => boolean][] = [
   ["paying a supplier is not udhaar", "Sharma ko 5000 diye", llm({ intent: "record_credit", customer: "Sharma", amount_rupees: 5000 }), (i) => i.intent === "pay_supplier" && i.supplier === "Sharma Traders"],
   ["settling a supplier's udhaar is paying them", "Sharma Traders का उधार चुका दिया है।", llm({ intent: "record_payment", supplier: "Sharma Traders", customer: null }), (i) => i.intent === "pay_supplier" && i.supplier === "Sharma Traders"],
   ["a customer settling stays a customer payment", "Sunita ne udhaar chuka diya", llm({ intent: "record_payment", customer: "Sunita" }), (i) => i.intent === "record_payment"],
+  ["buying stock is not an expense", "I purchased cheeni for inventory", llm({ intent: "record_expense", expense_category: "other", note: "cheeni" }), (i) => i.intent === "add_stock" && i.items[0]?.name === "Cheeni (loose)" && i.expense_category === null],
+  ["bought for the shop is stock in", "bought sugar for the shop", llm({ intent: "record_expense", expense_category: "other" }), (i) => i.intent === "add_stock" && i.items.length === 1],
+  ["a real running cost stays an expense", "petrol ka 200 kharcha hua", llm({ intent: "record_expense", expense_category: "transport", amount_rupees: 200 }), (i) => i.intent === "record_expense"],
   ["fills items the LLM left empty", "2 ande toot gaye", llm({ intent: "adjust_stock", items: [], stock_change: "set" }), (i) => i.items.length === 1 && i.items[0].quantity === 2 && i.stock_change === "reduce"],
 ];
 for (const [label, text, intent, ok] of repairs) {
@@ -281,6 +284,28 @@ const sizes: [string, boolean, string][] = [
   ["2 kilo chawal, Parle-G, ₹70", true, "2 kilo chawal, Parle-G, ₹70"],
 ];
 for (const [text, hindi, expected] of sizes) check(saySizes(text, hindi) === expected, `voice "${text}"`, saySizes(text, hindi));
+
+// Buying goods vs asking what to buy: "I purchased cheeni" is stock in, never the whole purchase plan.
+{
+  const plan = (intent: IntentName, products: string[] = []) => llm({ intent, products });
+  const cases: [string, IntentName, IntentName, string[]][] = [
+    ["I purchased cheeni for inventory", "purchase_plan", "add_stock", ["Cheeni (loose)"]],
+    ["cheeni kharidi inventory ke liye", "restock_suggestions", "add_stock", ["Cheeni (loose)"]],
+    ["maine Maggi kharidi", "purchase_plan", "add_stock", ["Maggi Masala Noodles 70g"]],
+    ["cheeni khareedna hai", "purchase_plan", "purchase_plan", ["Cheeni (loose)"]],
+    ["should I buy sugar?", "purchase_plan", "purchase_plan", ["Cheeni (loose)"]],
+    ["10000 mein kya kharidun?", "purchase_plan", "purchase_plan", []],
+    ["Rahul ne 2 kilo cheeni kharidi", "purchase_plan", "purchase_plan", ["Cheeni (loose)"]],
+  ];
+  for (const [text, from, to, products] of cases) {
+    const got = stockBought(plan(from, products), text, catalog);
+    check(got.intent === to, `buying: "${text}" stays/becomes ${to}`, got.intent);
+  }
+  for (const [text, intent, items] of [["I purchased cheeni for inventory", "add_stock", [["Cheeni (loose)", null]]], ["bought sugar for the shop", "add_stock", [["Cheeni (loose)", null]]], ["Rahul bought 2 kg cheeni", "record_sale", [["Cheeni (loose)", 2]]]] as [string, IntentName, [string, number | null][]][]) {
+    const got = parseTextWithRules(text, catalog);
+    check(got.intent === intent && JSON.stringify(got.items.map((i) => [i.name, i.quantity])) === JSON.stringify(items), `rules "${text}" → ${intent}`, `${got.intent} ${JSON.stringify(got.items.map((i) => [i.name, i.quantity]))}`);
+  }
+}
 
 console.log(failed ? `\n${failed} failed` : "\nAll passed");
 process.exit(failed ? 1 : 0);

@@ -4,7 +4,7 @@ import { WRITE_INTENTS, decidePending, draftEntry, pendingIntent, savePending } 
 import { RECENT_MESSAGES, parseTextWithRules, parseWithLlm, quickAnswer, soundsLikeYes, summarizeConversation, type Intent } from "@/lib/assistant/intent";
 import { adviseFromData, shopContext } from "@/lib/assistant/context";
 import { loadCatalog } from "@/lib/assistant/resolve";
-import { verifyEntry } from "@/lib/assistant/verify";
+import { stockBought, verifyEntry } from "@/lib/assistant/verify";
 import { makeT } from "@/lib/i18n/core";
 import { MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS } from "@/lib/limits";
 import { KEY_REJECTED_MESSAGE, isKeyRejected, isLlmRateLimited } from "@/lib/llm";
@@ -109,6 +109,7 @@ export async function POST(request: Request) {
     const kind = await pendingIntent(pendingId);
     if (kind) intent = { ...intent, intent: kind };
   }
+  intent = stockBought(intent, last.content, catalog); // "I purchased cheeni" is stock in, not a purchase plan
   if (WRITE_INTENTS.has(intent.intent)) {
     const userText = messages.filter((m) => m.role === "user").map((m) => m.content).join(" \n ");
     intent = verifyEntry(intent, last.content, userText, catalog);

@@ -1,5 +1,5 @@
-import { customerBought, numbersIn, parseTextWithRules, wasSaid, type Intent } from "./intent";
-import { resolve, type Catalog } from "./resolve";
+import { BOUGHT_FOR_SHOP, customerBought, numbersIn, parseTextWithRules, wasSaid, type Intent } from "./intent";
+import { findMentions, resolve, type Catalog } from "./resolve";
 import { normalize } from "./text";
 
 // The LLM reads entries well but not perfectly. Before an entry is drafted, this repairs what it
@@ -13,7 +13,26 @@ const REMOVING = /\b(hata|hatao|hata do|nikal|nikalo|remove|mat|nahi chahiye|can
 /** "100 diye" / "200 rupaye mile": money paid now. */
 const PAID_NOW = /\b(\d+(?:point\d+)?) (?:rupaye |rupay |rupees |rs )?(diye|diya|de diye|mile|mila|paid|jama)\b/;
 
+/** "I'll buy cheeni": looking ahead, so a question about buying, not goods that arrived. */
+const WILL_BUY = /\b(khareedna|kharidna|lena|lunga|lungi|karun|karna hai|chahiye|should|shall|want to|need to|will|kab|kitna)\b/;
+
+/**
+ * "I purchased cheeni for inventory" is stock coming in: not a running cost (the model sometimes files it as an expense)
+ * and not a question about what to buy (which would list the whole purchase plan). Needs a product named and the past tense.
+ */
+export function stockBought(intent: Intent, text: string, catalog: Catalog): Intent {
+  if (!["record_expense", "purchase_plan", "restock_suggestions"].includes(intent.intent)) return intent;
+  const t = normalize(text);
+  if (!BOUGHT_FOR_SHOP.test(t) || WILL_BUY.test(t)) return intent;
+  const rules = parseTextWithRules(text, catalog);
+  if (intent.customer || findMentions(text, catalog.customers).length) return intent; // a customer buying, not the shop
+  const items = intent.items.length ? intent.items : rules.items.length ? rules.items : intent.products.map((name) => ({ name, quantity: null, unit: null, price_rupees: null, cost_rupees: null, total_rupees: null }));
+  if (!items.length) return intent;
+  return { ...intent, intent: "add_stock", items, products: items.map((i) => i.name), amount_rupees: null, expense_category: null };
+}
+
 export function verifyEntry(intent: Intent, text: string, userText: string, catalog: Catalog): Intent {
+  intent = stockBought(intent, text, catalog);
   const keep = (n: number | null) => (n != null && wasSaid(n, userText) ? n : null);
   let items = intent.items.map((i) => ({ ...i, price_rupees: keep(i.price_rupees), cost_rupees: keep(i.cost_rupees), total_rupees: keep(i.total_rupees) }));
   let { stock_change, payment_method } = intent;

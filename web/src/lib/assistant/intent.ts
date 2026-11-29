@@ -147,6 +147,11 @@ Intents:
   amount_rupees 70 and no items (with udhaar said, "Rahul ne 70 ka udhaar liya", it is record_credit).
 - add_stock: goods came in from a supplier. "20 kilo cheeni aayi", "Sharma se 50 Parle-G aaye",
   "Agarwal se 10 kilo atta aaya, 15 din baad denge" (due_in_days 15), "Amul ka doodh aaya, paise pehle hi de diye" (payment_method cash, or upi if said)
+  Also add_stock: the owner BOUGHT goods for the shop, said in the past tense: "I purchased cheeni for inventory", "bought sugar for the shop",
+  "cheeni kharidi", "maine 30 kilo atta kharida". The quantity may be missing (null: it is asked next). Buying stock is NEVER record_expense
+  (expenses are running costs: rent, bijli, transport, repairs) and NEVER purchase_plan.
+  purchase_plan / restock_suggestions are only QUESTIONS about what to buy ("kya kharidun", "10000 mein kya lun", "what should I order"). With one product named
+  ("cheeni khareedna hai", "should I buy sugar?") keep that intent and put the product in products.
 - pay_supplier: the SHOP paid a supplier or company. "Sharma ko 5000 diye", "Agarwal ko 2000 advance UPI se bheje",
   "Amul ka 3000 payment kar diya", "kal Sharma ko 4000 diye" (days_ago 1), "3 din pehle Verma ko 1500 diye" (days_ago 3).
   "Sharma Traders ka udhaar chuka diya" (amount_rupees null: everything owed).
@@ -308,6 +313,8 @@ const TIME_WORDS = new Set(["din", "dino", "days", "day", "hafte", "hafta", "wee
 const PAID_LONG = /\b(diyaa|diye|die|chukaa\w*|bhejaa|bheje|bhar diyaa)\b/;
 /** Paying everything owed, no amount said: "udhaar chuka diya", "poora hisaab de diya". */
 const SETTLED = /\b(chuk\w*|clear|poora|pura|sab|saara|sara|hisaab|hisab)\b/;
+/** The shop owner buying goods, said in the past tense (a customer buying is handled by customerBought). */
+export const BOUGHT_FOR_SHOP = /\b(purchased|bought|kharidi|khareedi|kharidee|laya|laye|laayi|mangwaya|mangwayi|mangwaye)\b/;
 const SUPPLIER_PAID = ["diye", "diya", "de diye", "de diya", "bheje", "bheja", "bhej diye", "payment", "chukaya", "chuka diya", "bhar diya", "jama kiya", "paid", "transfer"];
 
 /** "kal" 1, "parson" 2, "3 din pehle" 3, "pichhle hafte" 7: when a payment was made. */
@@ -454,8 +461,8 @@ export function parseWithRules(text: string, found: { products: Mention[]; custo
   };
   const entry = { items, amount_rupees: amounts[0] ?? null, payment_method, customer, supplier: found.supplier, phone: t.match(/\b[6-9]\d{9}\b/)?.[0] ?? null };
 
-  const sold = any(t, ["becha", "bech", "beche", "bechi", "bech diya", "sold", "bika", "biki", "liya", "liye", "le gaye", "le gayi"]);
-  const came = any(t, ["aaya", "aayi", "aaye", "aya", "ayi", "aye", "mangaya", "received", "arrived", "kharida", "kharide", "add karo", "jodo"]);
+  const sold = any(t, ["becha", "bech", "beche", "bechi", "bech diya", "sold", "bika", "biki", "liya", "liye", "le gaye", "le gayi"]) || (!!customer && BOUGHT_FOR_SHOP.test(t));
+  const came = any(t, ["aaya", "aayi", "aaye", "aya", "ayi", "aye", "mangaya", "received", "arrived", "kharida", "kharide", "add karo", "jodo"]) || (!customer && BOUGHT_FOR_SHOP.test(t));
   const paid = any(t, ["chuka", "chukaya", "chuka diya", "lautaya", "wapas", "paid", "payment", "jama", "diye", "diya", "de diye", "de gaye", "de gayi"]);
   const udhar = any(t, ["udhaar", "udhar", "udhari", "baaki", "baki", "bakaya", "credit", "owe", "owes", "khata", "khaate", "dena"]);
   const question = any(t, ["kitna", "kitni", "kitne", "kya", "how", "what", "kaun", "kis", "batao", "dikhao", "show", "tell", "kab"]);

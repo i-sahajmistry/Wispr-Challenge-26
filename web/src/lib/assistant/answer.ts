@@ -402,6 +402,34 @@ async function cashForecastAnswer(intent: Intent): Promise<AssistantReply> {
   };
 }
 
+/** Whether to buy one product now: stock, days left at the current pace, and how much to order (with the cost). */
+async function productBuyAnswer(intent: Intent, catalog: Catalog): Promise<AssistantReply> {
+  const lang = intent.language;
+  const m = resolve(intent.products[0], catalog.products);
+  if (m.status !== "found") return planAnswer({ ...intent, products: [] });
+  const [r, inv] = await Promise.all([attempt(getForecast()), getInventory()]);
+  if (!r.ok) return offline(lang, r.error);
+  const row = r.data.stock.find((x) => x.id === m.entry.id), p = inv.find((x) => x.id === m.entry.id);
+  if (!row || !p) return planAnswer({ ...intent, products: [] });
+  const name = spoken(p.name);
+  const days = row.days_left >= 999 ? null : Math.round(row.days_left);
+  const left = qty(lang, p.quantity, p.unit);
+  const pace = days === null ? pick(lang, "बिक्री नहीं हो रही", "not selling lately") : days < 1 ? pick(lang, "आज ही ख़त्म हो सकता है", "may run out today") : pick(lang, `करीब ${days} दिन चलेगा`, `about ${days} days at this pace`);
+  if (row.buy > 0) {
+    const cost = Math.round((row.buy * p.purchasePricePaise) / 100);
+    const order = qty(lang, row.buy, p.unit);
+    return {
+      reply: pick(lang, `${name}: ${left} बचा है, ${pace}। ${order} मँगवाइए (लगभग ${inr(cost)})${p.supplier ? `, ${p.supplier} से` : ""}।`, `${name}: ${left} left, ${pace}. Order ${order} (about ${inr(cost)})${p.supplier ? ` from ${p.supplier}` : ""}.`),
+      card: { title: pick(lang, `${name}: कितना मँगवाएँ`, `${name}: how much to order`), rows: [{ label: pick(lang, "अभी स्टॉक", "On hand"), value: left }, { label: pick(lang, "चलेगा", "Lasts"), value: pace, tone: days !== null && days < 3 ? "red" : "amber" }, { label: pick(lang, "मँगवाएँ", "Order"), value: `${order} · ${inr(cost)}`, tone: "green" }], link: { label: pick(lang, "पूरी ख़रीद सूची", "Full buying plan"), href: "/plan" } },
+      options: [{ label: pick(lang, `${order} आ गया`, `${order} received`), say: pick(lang, `${row.buy} ${unitHi(p.unit)} ${p.name} आया`, `${row.buy} ${p.unit} ${p.name} came`) }],
+    };
+  }
+  return {
+    reply: pick(lang, `${name}: ${left} बचा है, ${pace}। अभी मँगवाने की ज़रूरत नहीं है।`, `${name}: ${left} on hand, ${pace}. No need to order yet.`),
+    card: { title: name, rows: [{ label: pick(lang, "अभी स्टॉक", "On hand"), value: left }, { label: pick(lang, "चलेगा", "Lasts"), value: pace, tone: "green" }] },
+  };
+}
+
 async function planAnswer(intent: Intent): Promise<AssistantReply> {
   const lang = intent.language, r = await attempt(getPlan(intent.amount_rupees ?? undefined));
   if (!r.ok) return offline(lang, r.error);
@@ -578,7 +606,8 @@ export async function answer(intent: Intent, catalog: Catalog, now = new Date())
       return cashForecastAnswer(intent);
     case "purchase_plan":
     case "restock_suggestions":
-      return planAnswer(intent);
+      // "Cheeni khareedna hai": about that product, not the whole shop's basket.
+      return intent.products.length ? productBuyAnswer(intent, catalog) : planAnswer(intent);
     case "what_if":
       return whatIfAnswer(intent);
     case "collections":
